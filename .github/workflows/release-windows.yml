@@ -1,0 +1,35 @@
+name: Build Windows release
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and check package
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP/sportmate-venv"
+          ./Build-Windows.ps1 -Python "$env:RUNNER_TEMP/sportmate-venv/Scripts/python.exe" -BuildDirectory "$env:RUNNER_TEMP/sportmate-build"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./release/win-unpacked/resources/backend/SportMateBackend.exe --check-ocr
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload and publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload stable ./release/XMU-SportMate-Windows-x64-Setup.exe --repo "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit stable --draft=false --repo "$env:GITHUB_REPOSITORY"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
