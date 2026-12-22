@@ -19,7 +19,7 @@ Windows 10/11 x64。若通过 Git 克隆源码，请先按下方构建说明生�
 - Apple Silicon（M 系列）：`XMU-SportMate-V1.2-macOS-arm64.dmg`。
 - Intel Mac：`XMU-SportMate-V1.2-macOS-x64.dmg`。
 - 打开 DMG，将 XMU SportMate 拖入 Applications，再启动应用。当前开发构建采用临时代码签名，尚未获得 Apple 开发者签名和公证。
-- 关闭窗口后，菜单栏的 SportMate 图标及后台定时预约服务保持运行；通过菜单栏打开应用、管理系统通知或退出。
+- 关闭窗口后，菜单栏的 SportMate 图标及后台定时预约服务保持运行；通过菜单栏打开应用、管理系统通知或退出。预约结果的未读数量显示于菜单栏和 Dock；系统横幅受 macOS 通知权限及签名状态影响。
 - 偏好、日志和任务存储于 `~/Library/Application Support/XMU SportMate`。认证会话存储于 macOS 钥匙串，不会写入明文文件。首次运行请使用企业微信完成学校扫码认证。
 
 在原生 macOS 环境安装 Python 3.12 与 Node.js 24，执行：

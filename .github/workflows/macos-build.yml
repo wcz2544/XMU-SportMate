@@ -55,6 +55,7 @@ jobs:
           set -euo pipefail
           release="$RUNNER_TEMP/sportmate-release"
           app="$(find "$release" -maxdepth 2 -type d -name 'XMU SportMate.app' -print -quit)"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
           export SPORTMATE_BACKEND_PYTHON="$RUNNER_TEMP/sportmate-build/venv/bin/python"
           export SPORTMATE_PACKAGED_EXE="$app/Contents/MacOS/XMU SportMate"
           export SPORTMATE_DESKTOP_DATA_DIR="$RUNNER_TEMP/sportmate-offline"

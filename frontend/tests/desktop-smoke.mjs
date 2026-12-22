@@ -84,7 +84,10 @@ try {
       Notification.prototype.show = function () {
         globalThis.sportmateNativeNotice.calls++;
         this.on("show", () => globalThis.sportmateNativeNotice.shown++);
-        this.on("failed", () => globalThis.sportmateNativeNotice.failed++);
+        this.on("failed", (_event, error) => {
+          globalThis.sportmateNativeNotice.failed++;
+          globalThis.sportmateNativeNotice.error = String(error || "System notification denied").slice(0, 200);
+        });
         return original.call(this);
       };
     });
@@ -111,6 +114,13 @@ try {
     await page.waitForTimeout(5000);
     report.nativeNotice = await electronApp.evaluate(() => globalThis.sportmateNativeNotice);
     if (report.nativeNotice.supported) assert.ok(report.nativeNotice.calls >= 1);
+    if (process.platform === "darwin") {
+      assert.equal(await electronApp.evaluate(({app}) => app.dock.getBadge()), "1");
+      assert.equal((await call("notifications/read", "POST")).data.unread, 0);
+      await page.waitForTimeout(3500);
+      assert.equal(await electronApp.evaluate(({app}) => app.dock.getBadge()), "");
+      report.macUnreadBadge = true;
+    }
     // A second application launch must focus the existing hidden window.
     const duplicate = spawn(executablePath, packaged ? [] : [resolve(project, "desktop")], {
       cwd: project, env: {...process.env, SPORTMATE_DESKTOP_DATA_DIR: data}, windowsHide: true,

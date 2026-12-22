@@ -120,6 +120,12 @@ function updateTray() {
 async function checkNotices(initial = false) {
   try {
     const data = await api('/api/notifications');
+    if (isMac && tray) {
+      // Keep task results visible even when macOS denies notification banners.
+      const badge = data.unread ? String(data.unread) : '';
+      tray.setTitle(badge ? ' ' + badge : '');
+      app.dock.setBadge(badge);
+    }
     for (const record of [...data.records].reverse()) {
       if (!initial && !seen.has(record.id) && notificationsEnabled &&
           !win.isVisible() && Notification.isSupported()) {
@@ -127,7 +133,10 @@ async function checkNotices(initial = false) {
         liveNotifications.add(notice);
         notice.on('click', showWindow);
         notice.on('close', () => liveNotifications.delete(notice));
-        notice.on('failed', () => liveNotifications.delete(notice));
+        notice.on('failed', () => {
+          liveNotifications.delete(notice);
+          if (isMac && app.dock) app.dock.bounce('informational');
+        });
         notice.show();
       }
     }
