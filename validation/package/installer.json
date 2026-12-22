@@ -1,0 +1,9 @@
+{
+  "size_bytes": 268732444,
+  "sha256": "D8582DE7C430A4FA1F235C7EB19DCE86BA52D0B38F16C04D02C821148E8355B9",
+  "archive_test": "Everything is Ok; executable contains data after embedded archive",
+  "signature": "NotSigned",
+  "ocr": "passed",
+  "nsis_build": "passed",
+  "installation_wizard": "not executed"
+}

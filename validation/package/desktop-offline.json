@@ -1,0 +1,16 @@
+{
+  "packaged": true,
+  "live": false,
+  "localTokenProtected": true,
+  "trayHideKeepsBackend": true,
+  "backgroundTaskAndInbox": true,
+  "nativeNotice": {
+    "supported": true,
+    "calls": 1,
+    "shown": 1,
+    "failed": 0
+  },
+  "singleInstance": true,
+  "reopen": true,
+  "backendStopped": true
+}

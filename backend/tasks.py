@@ -1,0 +1,320 @@
+"""Durable single-run reservation tasks and local result notifications."""
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .booking import BookingError, BookingOutcomeUnknown, SlotUnavailable, digest
+
+
+BEIJING=timezone(timedelta(hours=8))
+GRACE_SECONDS=120
+STALE_RUNNING_SECONDS=300
+logger=logging.getLogger(__name__)
+
+
+class TaskError(Exception):
+    pass
+
+
+class TaskSpec(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    stadium_id:str=Field(pattern=r'^\d{1,12}$')
+    venue_id:str=Field(pattern=r'^\d{1,12}$')
+    category_id:str=Field(pattern=r'^\d{1,12}$')
+    run_at:datetime
+    target_date:date
+    preferred:list[str]=Field(min_length=1,max_length=8)
+    backup:list[str]=Field(default_factory=list,max_length=8)
+    confirmed:Literal[True]
+
+    @model_validator(mode='after')
+    def validate_strategy(self):
+        if self.run_at.tzinfo is None:
+            raise ValueError('执行时间必须包含时区')
+        self.run_at=self.run_at.astimezone(BEIJING)
+        slots=self.preferred+self.backup
+        if len(set(slots))!=len(slots):
+            raise ValueError('首选与备选时段不能重复')
+        for slot in slots:
+            if not re.fullmatch(r'\d{2}:\d{2}-\d{2}:\d{2}',slot):
+                raise ValueError('时段格式应为 HH:MM-HH:MM')
+            start,end=(datetime.strptime(value,'%H:%M').time() for value in slot.split('-'))
+            if end<=start or datetime.combine(self.target_date,start,BEIJING)<=self.run_at:
+                raise ValueError('执行时间应早于预约场次，且结束时间应晚于开始时间')
+        return self
+
+
+def clock_text(value):
+    return datetime.fromtimestamp(value,BEIJING).isoformat(timespec='seconds') if value is not None else None
+
+
+class TaskStore:
+    def __init__(self,path=None):
+        default=Path(os.environ.get('LOCALAPPDATA',Path.home()))/'XMU SportMate'/'tasks.sqlite3'
+        self.path=Path(path or os.environ.get('SPORTMATE_TASKS_PATH',default))
+
+    @contextmanager
+    def connect(self):
+        self.path.parent.mkdir(parents=True,exist_ok=True)
+        db=sqlite3.connect(self.path,timeout=8)
+        db.row_factory=sqlite3.Row
+        try:
+            db.executescript('''CREATE TABLE IF NOT EXISTS tasks(
+                id TEXT PRIMARY KEY,spec TEXT NOT NULL,scope TEXT NOT NULL,account_hash TEXT NOT NULL,
+                run_at REAL NOT NULL,created_at REAL NOT NULL,state TEXT NOT NULL,
+                started_at REAL,finished_at REAL,result TEXT);
+                CREATE TABLE IF NOT EXISTS notifications(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT UNIQUE NOT NULL,
+                created_at REAL NOT NULL,state TEXT NOT NULL,title TEXT NOT NULL,message TEXT NOT NULL,read INTEGER NOT NULL DEFAULT 0);''')
+            yield db
+        finally:
+            db.close()
+
+    def create(self,spec,scope,account,now=None):
+        now=time.time() if now is None else now
+        if spec.run_at.timestamp()<=now:
+            raise TaskError('任务执行时间必须晚于当前北京时间。')
+        task_id=secrets.token_urlsafe(16)
+        with self.connect() as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            pending=db.execute("SELECT spec FROM tasks WHERE account_hash=? AND state IN ('queued','running')",(account,)).fetchall()
+            for row in pending:
+                other=TaskSpec.model_validate_json(row['spec'])
+                if (other.stadium_id,other.venue_id,other.target_date)==(spec.stadium_id,spec.venue_id,spec.target_date):
+                    raise TaskError('该项目及日期已存在待执行任务，请先取消原任务。')
+            db.execute('INSERT INTO tasks(id,spec,scope,account_hash,run_at,created_at,state) VALUES (?,?,?,?,?,?,?)',
+                       (task_id,spec.model_dump_json(),json.dumps(scope,ensure_ascii=False),account,spec.run_at.timestamp(),now,'queued'))
+        return self.get(task_id)
+
+    def _public(self,row):
+        return dict(id=row['id'],spec=json.loads(row['spec']),scope=json.loads(row['scope']),state=row['state'],
+                    created_at=clock_text(row['created_at']),started_at=clock_text(row['started_at']),finished_at=clock_text(row['finished_at']),
+                    result=json.loads(row['result']) if row['result'] else None)
+
+    def get(self,task_id):
+        with self.connect() as db:
+            row=db.execute('SELECT * FROM tasks WHERE id=?',(task_id,)).fetchone()
+            if not row:
+                raise TaskError('任务不存在。')
+            return self._public(row)
+
+    def list(self):
+        with self.connect() as db:
+            return [self._public(row) for row in db.execute('SELECT * FROM tasks ORDER BY created_at DESC LIMIT 200')]
+
+    def _finish(self,db,row,state,result,now):
+        changed=db.execute('UPDATE tasks SET state=?,result=?,finished_at=? WHERE id=? AND state=?',
+                           (state,json.dumps(result,ensure_ascii=False),now,row['id'],row['state'])).rowcount
+        if changed!=1:
+            raise TaskError('任务状态发生变化，请刷新。')
+        scope=json.loads(row['scope'])
+        titles={'success':'预约成功','unconfirmed':'预约待官方核对','no_match':'未找到符合条件的场次','failed':'预约任务失败',
+                'unknown':'提交结果待核对','cancelled':'任务已取消','missed':'任务错过执行时间'}
+        detail=f"{scope['stadium_name']} · {scope['project_name']}。{result.get('message','')}"
+        if result.get('slot'):
+            slot=result['slot'];detail+=f" {slot['date']} {slot['time']} · {slot['area']}。"
+        db.execute('INSERT INTO notifications(task_id,created_at,state,title,message) VALUES (?,?,?,?,?)',
+                   (row['id'],now,state,titles.get(state,'预约任务结束'),detail))
+
+    def claim(self,now):
+        with self.connect() as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            for row in db.execute('SELECT * FROM tasks WHERE state=? AND started_at<?',('running',now-STALE_RUNNING_SECONDS)).fetchall():
+                self._finish(db,row,'unknown',{'message':'执行中断，先核对官方订单。任务不会自动重复提交。'},now)
+            if db.execute("SELECT 1 FROM tasks WHERE state='running' LIMIT 1").fetchone():
+                return None
+            row=db.execute("SELECT * FROM tasks WHERE state='queued' AND run_at<=? ORDER BY run_at,created_at LIMIT 1",(now,)).fetchone()
+            if not row:
+                return None
+            if now-row['run_at']>GRACE_SECONDS:
+                self._finish(db,row,'missed',{'message':'后台超过允许的执行时间，任务已结束。'},now)
+                return None
+            db.execute("UPDATE tasks SET state='running',started_at=? WHERE id=? AND state='queued'",(now,row['id']))
+            public=self._public(row)
+            return dict(**public,account_hash=row['account_hash'],run_timestamp=row['run_at'])
+
+    def finish(self,task_id,state,result,now=None):
+        now=time.time() if now is None else now
+        with self.connect() as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute("SELECT * FROM tasks WHERE id=? AND state='running'",(task_id,)).fetchone()
+            if not row:
+                raise TaskError('任务执行状态已变化，请核对结果。')
+            self._finish(db,row,state,result,now)
+
+    def cancel(self,task_id,now=None):
+        now=time.time() if now is None else now
+        with self.connect() as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            row=db.execute("SELECT * FROM tasks WHERE id=? AND state='queued'",(task_id,)).fetchone()
+            if not row:
+                raise TaskError('仅能取消尚未执行的任务；已提交的订单请在我的预约中处理。')
+            self._finish(db,row,'cancelled',{'message':'用户取消待执行任务。'},now)
+        return self.get(task_id)
+
+    def notices(self):
+        with self.connect() as db:
+            rows=db.execute('SELECT * FROM notifications ORDER BY id DESC LIMIT 200').fetchall()
+            unread=db.execute('SELECT COUNT(*) FROM notifications WHERE read=0').fetchone()[0]
+            return dict(unread=unread,records=[dict(id=r['id'],task_id=r['task_id'],created_at=clock_text(r['created_at']),
+                state=r['state'],title=r['title'],message=r['message'],read=bool(r['read'])) for r in rows])
+
+    def mark_read(self):
+        with self.connect() as db,db:
+            db.execute('UPDATE notifications SET read=1 WHERE read=0')
+        return self.notices()
+
+
+def ordered_candidates(slots,spec):
+    # A preference is a time range, with a deterministic free court within that time.
+    for tier,times in (('preferred',spec.preferred),('backup',spec.backup)):
+        for rank,slot_time in enumerate(times,1):
+            choices=[row for row in slots if row['date']==spec.target_date.isoformat() and row['time']==slot_time
+                     and row['price']==0 and row['remaining']>0 and row['status']=='available']
+            if choices:
+                yield tier,rank,sorted(choices,key=lambda row:str(row['area']))[0]
+
+
+class TaskScheduler:
+    def __init__(self,service,store=None):
+        self.service=service
+        self.store=store or TaskStore()
+        self.stopping=threading.Event()
+        self.thread=None
+        self.execution_lock=threading.Lock()
+
+    def start(self):
+        if self.thread and self.thread.is_alive():
+            return
+        self.stopping.clear()
+        self.thread=threading.Thread(target=self._loop,name='sportmate-reservations',daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.stopping.set()
+        if self.thread:
+            self.thread.join(timeout=12)
+
+    def request_stop_if_idle(self):
+        # Claiming and executing must be atomic with respect to desktop shutdown.
+        if not self.execution_lock.acquire(blocking=False):
+            return False
+        try:
+            self.stopping.set()
+            return True
+        finally:
+            self.execution_lock.release()
+
+    def _loop(self):
+        while not self.stopping.is_set():
+            try:
+                self.run_once()
+            except Exception as error:
+                # A claimed task remains durably running and will be marked unknown
+                # on recovery; no subsequent write is attempted for that task.
+                logger.warning('预约任务调度异常 type=%s',type(error).__name__)
+            self.stopping.wait(1)
+
+    def create(self,spec):
+        with self.service.lock:
+            provider=self.service.provider
+            if not provider:
+                raise TaskError('请登录学校账号并选择场馆项目后创建任务。')
+            # Use the official selection associated with the verified account.
+            scope=provider.venues.get((spec.stadium_id,spec.venue_id))
+            if not scope or scope['category_id']!=spec.category_id or scope.get('paid'):
+                raise TaskError('请先查询官方免费运动项目，再创建预约任务。')
+            uid=provider.api.get_uid()
+            if not uid:
+                raise TaskError('学校账号无法确认，请重新登录。')
+            public={key:scope[key] for key in ('stadium_id','venue_id','category_id','stadium_name','project_name','campus')}
+            return self.store.create(spec,public,digest(str(uid)))
+
+    def run_once(self,now=None):
+        with self.execution_lock:
+            if self.stopping.is_set():
+                return None
+            return self._run_once(now)
+
+    def _run_once(self,now=None):
+        now=time.time() if now is None else now
+        task=self.store.claim(now)
+        if not task:
+            return None
+        try:
+            state,result=self.execute(task)
+        except Exception:
+            state,result='unknown',{'message':'任务执行出现异常，请核对官方订单。未自动重复提交。'}
+        self.store.finish(task['id'],state,result)
+        return self.store.get(task['id'])
+
+    def execute(self,task):
+        spec=TaskSpec.model_validate(task['spec'])
+        with self.service.lock:
+            if time.time()-task['run_timestamp']>GRACE_SECONDS:
+                return 'missed',{'message':'等待其他操作时超过执行窗口。'}
+            provider=self.service.provider
+            if provider is None:
+                if self.service.status in ('initializing','waiting','scanned','verifying'):
+                    return 'failed',{'message':'登录认证尚未完成。'}
+                try:
+                    self.service.restore()
+                except Exception:
+                    return 'failed',{'message':'无法恢复学校登录，请重新扫码。'}
+                provider=self.service.provider
+            if provider is None:
+                return 'failed',{'message':'学校账号尚未登录。'}
+            prepared=provider.bookings.challenge
+            if prepared and time.monotonic()-prepared[2]<=120:
+                return 'failed',{'message':'有手动预约验证码正在确认，本次任务未执行。'}
+            try:
+                self.service.query('verify')
+                uid=provider.api.get_uid()
+                if not uid or digest(str(uid))!=task['account_hash']:
+                    return 'failed',{'message':'当前学校账号与任务创建账号不一致。'}
+                self.service.query('home')
+                projects=self.service.query('projects',spec.stadium_id)
+                scope=next((p for p in projects if p['venue_id']==spec.venue_id and p['category_id']==spec.category_id),None)
+                if not scope or scope.get('paid'):
+                    return 'failed',{'message':'官方项目已变化或不再免费预约。'}
+                inventory=self.service.query('slots',spec.stadium_id,spec.venue_id)
+                if inventory['can_choose'] is False or inventory['minimum_people']>1:
+                    return 'failed',{'message':'学校未确认单人预约资格。'}
+            except Exception:
+                return 'failed',{'message':'学校会话或场馆查询失败，本次任务未提交预约。'}
+            for tier,rank,slot in ordered_candidates(inventory['slots'],spec):
+                if time.time()-task['run_timestamp']>GRACE_SECONDS:
+                    return 'missed',{'message':'场次检查超出执行窗口，未提交预约。'}
+                try:
+                    challenge=provider.prepare_booking(slot['slot_token'])
+                except SlotUnavailable:
+                    continue
+                except Exception:
+                    return 'failed',{'message':'学校预约预校验未通过，本次任务未提交预约。'}
+                code=challenge.get('suggestion','')
+                if not re.fullmatch(r'[A-Za-z0-9]{4}',code):
+                    provider.bookings.challenge=None
+                    return 'failed',{'message':'验证码识别失败，本次任务未提交预约。'}
+                # Only a single final submission is attempted. Any rejection or
+                # uncertain outcome stops the task rather than moving to another slot.
+                try:
+                    result=provider.submit_booking(challenge['challenge'],code)
+                except BookingOutcomeUnknown as error:
+                    return 'unknown',{'message':str(error),'strategy':tier,'rank':rank,'slot':challenge['slot']}
+                except BookingError as error:
+                    return 'failed',{'message':str(error),'strategy':tier,'rank':rank,'slot':challenge['slot']}
+                except Exception:
+                    return 'unknown',{'message':'提交阶段出现异常，请核对官方订单。','strategy':tier,'rank':rank,'slot':challenge['slot']}
+                return ('success' if result.get('official_confirmed') else 'unconfirmed'),dict(result,strategy=tier,rank=rank)
+            return 'no_match',{'message':'首选和备选时段均没有符合条件的免费可用场次。'}

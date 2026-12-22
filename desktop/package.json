@@ -1,0 +1,16 @@
+{
+  "name": "xmu-sportmate-desktop",
+  "version": "1.2.0",
+  "private": true,
+  "description": "XMU SportMate desktop client",
+  "author": "SportMate contributors",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "package": "electron-builder --config builder.cjs --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

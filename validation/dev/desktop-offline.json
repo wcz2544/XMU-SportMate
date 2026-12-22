@@ -1,0 +1,9 @@
+{
+  "packaged": false,
+  "live": false,
+  "localTokenProtected": true,
+  "trayHideKeepsBackend": true,
+  "backgroundTaskAndInbox": true,
+  "reopen": true,
+  "backendStopped": true
+}

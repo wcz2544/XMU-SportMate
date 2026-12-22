@@ -1,0 +1,15 @@
+{
+  "packaged": true,
+  "live": true,
+  "localTokenProtected": true,
+  "realRead": {
+    "categories": 11,
+    "stadiums": 13,
+    "projects": 1,
+    "slots": 288,
+    "orderQuery": 200
+  },
+  "trayHideKeepsBackend": true,
+  "reopen": true,
+  "backendStopped": true
+}

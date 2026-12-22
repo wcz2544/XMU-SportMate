@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.bin
+*.tmp
+frontend/node_modules/
+
+desktop/node_modules/
+release/
+
+# Local authentication, reservation databases and runtime files
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+*.log
+desktop-settings.json
+desktop-profile/
