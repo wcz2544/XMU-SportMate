@@ -53,8 +53,35 @@ def check_ocr():
     print('OCR_PACKAGE_CHECK=OK')
 
 
+def check_keychain():
+    # Use a unique account in the OS Keychain, with synthetic data only.
+    import tempfile
+    from pathlib import Path
+    from backend.service import SessionStore
+
+    if sys.platform != 'darwin':
+        raise RuntimeError('macOS Keychain check requires macOS')
+    with tempfile.TemporaryDirectory(prefix='sportmate-keychain-test-') as directory:
+        path = Path(directory) / 'session.bin'
+        store = SessionStore(path)
+        try:
+            assert store.load() is None
+            store.save('fixture-session', 'fixture-account')
+            restored = SessionStore(path)
+            assert restored.load() == 'fixture-session'
+            assert restored.load_uid() == 'fixture-account'
+            assert not path.exists()
+            restored.clear()
+            assert store.load() is None
+        finally:
+            store.clear()
+    print('KEYCHAIN_PACKAGE_CHECK=OK')
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--check-ocr']:
+    if sys.argv[1:] == ['--check-keychain']:
+        check_keychain()
+    elif sys.argv[1:] == ['--check-ocr']:
         check_ocr()
     else:
         main()

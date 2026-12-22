@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .paths import data_directory
+
 from .vendor.catalog import CancelTarget, cancel, _free, verify_cancelled
 
 
@@ -49,7 +51,7 @@ def official_data(response):
 class Journal:
     """Persist unknown outcomes before sending a write. Never automatically retry a write."""
     def __init__(self, path=None):
-        default = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'XMU SportMate' / 'booking.sqlite3'
+        default = data_directory() / 'booking.sqlite3'
         self.path = Path(path or os.environ.get('SPORTMATE_JOURNAL_PATH', default))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.path) as db:

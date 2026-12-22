@@ -1,5 +1,6 @@
 """Local session, sports availability and single-slot reservation service."""
 
+import hashlib
 import json
 import os
 import sys
@@ -13,6 +14,7 @@ from .vendor.client import ApiClient
 from .vendor.endpoints import XdtyApi
 from .vendor.catalog import Catalog, CatalogError
 from .booking import Bookings, BookingError
+from .paths import data_directory
 
 
 class ServiceError(Exception):
@@ -25,17 +27,29 @@ class SessionExpired(ServiceError):
 
 class SessionStore:
     def __init__(self, path=None):
-        self.path = Path(path or Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'XMU SportMate' / 'session.bin')
+        self.path = Path(path or data_directory() / 'session.bin')
+        # Store independent desktop profiles under distinct Keychain accounts.
+        self.keychain_account = hashlib.sha256(str(self.path.resolve()).encode()).hexdigest()
+        self.keychain_service = 'cn.sportmate.desktop.session'
+
+    @staticmethod
+    def _mac_keychain():
+        # Explicitly select the system Keychain; never fall back to a plaintext backend.
+        from keyring.backends.macOS import Keyring
+        return Keyring()
 
     def _load_data(self):
-        if sys.platform != 'win32' or not self.path.exists():
-            return None
         try:
-            import win32crypt
-            value = win32crypt.CryptUnprotectData(self.path.read_bytes(), None, None, None, 1)[1]
-            return json.loads(value)
+            if sys.platform == 'darwin':
+                value = self._mac_keychain().get_password(self.keychain_service, self.keychain_account)
+                return json.loads(value) if value else None
+            if sys.platform == 'win32' and self.path.exists():
+                import win32crypt
+                value = win32crypt.CryptUnprotectData(self.path.read_bytes(), None, None, None, 1)[1]
+                return json.loads(value)
         except Exception:
             return None
+        return None
 
     def load(self):
         return (self._load_data() or {}).get('sid')
@@ -44,16 +58,28 @@ class SessionStore:
         return (self._load_data() or {}).get('uid')
 
     def save(self, sid, uid=None):
+        value = json.dumps({'sid': sid, 'uid': uid})
+        if sys.platform == 'darwin':
+            keychain = self._mac_keychain()
+            # Avoid a Keychain rewrite during session restoration when nothing changed.
+            if keychain.get_password(self.keychain_service, self.keychain_account) != value:
+                keychain.set_password(self.keychain_service, self.keychain_account, value)
+            return
         if sys.platform != 'win32':
             return
         import win32crypt
-        blob = win32crypt.CryptProtectData(json.dumps({'sid': sid, 'uid': uid}).encode(), None, None, None, None, 1)
+        blob = win32crypt.CryptProtectData(value.encode(), None, None, None, None, 1)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix('.tmp')
         temporary.write_bytes(blob)
         os.replace(temporary, self.path)
 
     def clear(self):
+        if sys.platform == 'darwin':
+            keychain = self._mac_keychain()
+            if keychain.get_password(self.keychain_service, self.keychain_account) is not None:
+                keychain.delete_password(self.keychain_service, self.keychain_account)
+            return
         self.path.unlink(missing_ok=True)
 
 
@@ -277,10 +303,15 @@ class SportMate:
             self.generation += 1
             self._close_provider()
             self.qr = None
-            self.store.clear()
             self.saved_session = False
             self.status, self.message = 'signed_out', '请使用企业微信扫码登录。'
             self.checked_at = None
+            try:
+                self.store.clear()
+            except Exception:
+                # Even if the OS denies deletion, terminate this in-memory session.
+                self.saved_session = bool(self.store.load())
+                self.message = '已注销当前会话，但保存的凭据未能清除，请检查系统凭据存储权限。'
             return self.snapshot()
 
     def _close_provider(self):

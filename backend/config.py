@@ -2,6 +2,8 @@
 import os
 import threading
 from pathlib import Path
+
+from .paths import data_directory
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -43,7 +45,7 @@ class ConfigError(Exception):
 
 class ConfigStore:
     def __init__(self, location=None):
-        default=Path(os.environ.get('LOCALAPPDATA',Path.home()))/'XMU SportMate'/'config.json'
+        default=data_directory()/'config.json'
         self.path=Path(location or os.environ.get('SPORTMATE_CONFIG_PATH',default))
         self.lock=threading.RLock()
 

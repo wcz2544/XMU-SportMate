@@ -4,13 +4,17 @@ const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const isMac = process.platform === 'darwin';
+const dataRoot = isMac
+  ? app.getPath('appData')
+  : process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local');
 const dataDir = path.resolve(process.env.SPORTMATE_DESKTOP_DATA_DIR ||
-  path.join(process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local'), 'XMU SportMate'));
+  path.join(dataRoot, 'XMU SportMate'));
 const settingsPath = path.join(dataDir, 'desktop-settings.json');
-const iconPath = path.join(__dirname, 'icon.ico');
-fs.mkdirSync(dataDir, { recursive: true });
+const iconPath = path.join(__dirname, isMac ? 'icon.png' : 'icon.ico');
+fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 app.setPath('userData', path.join(dataDir, 'desktop-profile'));
-app.setAppUserModelId('cn.sportmate.desktop');
+if (process.platform === 'win32') app.setAppUserModelId('cn.sportmate.desktop');
 
 let win, tray, child, base, token, timer;
 let quitting = false, requestingQuit = false, backendExited = false;
@@ -45,8 +49,8 @@ async function launchBackend() {
   };
   const project = path.resolve(__dirname, '..');
   const executable = app.isPackaged
-    ? path.join(process.resourcesPath, 'backend', 'SportMateBackend.exe')
-    : process.env.SPORTMATE_BACKEND_PYTHON || 'python';
+    ? path.join(process.resourcesPath, 'backend', isMac ? 'SportMateBackend' : 'SportMateBackend.exe')
+    : process.env.SPORTMATE_BACKEND_PYTHON || (isMac ? 'python3' : 'python');
   const args = app.isPackaged ? [] : ['-m', 'desktop.backend_entry'];
   child = spawn(executable, args, {
     cwd: app.isPackaged ? dataDir : project, env,
@@ -98,7 +102,7 @@ function updateTray() {
     { label: '隐藏到托盘', click: () => win.hide() },
     { type: 'separator' },
     {
-      label: 'Windows 结果通知', type: 'checkbox', checked: notificationsEnabled,
+      label: '系统结果通知', type: 'checkbox', checked: notificationsEnabled,
       click: item => {
         try {
           fs.writeFileSync(settingsPath, JSON.stringify({ notifications: item.checked }), 'utf8');
@@ -116,6 +120,12 @@ function updateTray() {
 async function checkNotices(initial = false) {
   try {
     const data = await api('/api/notifications');
+    if (isMac && tray) {
+      // Keep task results visible even when macOS denies notification banners.
+      const badge = data.unread ? String(data.unread) : '';
+      tray.setTitle(badge ? ' ' + badge : '');
+      app.dock.setBadge(badge);
+    }
     for (const record of [...data.records].reverse()) {
       if (!initial && !seen.has(record.id) && notificationsEnabled &&
           !win.isVisible() && Notification.isSupported()) {
@@ -123,7 +133,10 @@ async function checkNotices(initial = false) {
         liveNotifications.add(notice);
         notice.on('click', showWindow);
         notice.on('close', () => liveNotifications.delete(notice));
-        notice.on('failed', () => liveNotifications.delete(notice));
+        notice.on('failed', () => {
+          liveNotifications.delete(notice);
+          if (isMac && app.dock) app.dock.bounce('informational');
+        });
         notice.show();
       }
     }
@@ -203,9 +216,11 @@ async function start() {
       win.hide();
     }
   });
-  tray = new Tray(nativeImage.createFromPath(iconPath));
+  const trayImage = nativeImage.createFromPath(isMac ? path.join(__dirname, 'trayTemplate.png') : iconPath);
+  if (isMac) trayImage.setTemplateImage(true);
+  tray = new Tray(trayImage);
   tray.setToolTip('厦大运动助手 · 后台运行');
-  tray.on('double-click', showWindow);
+  if (!isMac) tray.on('double-click', showWindow);
   updateTray();
   await win.loadURL(base + '/');
   showWindow();
