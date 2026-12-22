@@ -575,7 +575,7 @@ export default function TaskCenter({
         <div className="section-heading">
           <div>
             <h2>预约结果通知</h2>
-            <p>{nativeDesktop ? "关闭窗口后后台继续运行，可在系统托盘管理 Windows 通知。" : "任务结束后保存通知，关闭网页后也可再次查看。"}</p>
+            <p>{nativeDesktop ? "关闭窗口后后台继续运行，可在系统托盘或菜单栏管理系统通知。" : "任务结束后保存通知，关闭网页后也可再次查看。"}</p>
           </div>
           <div className="actions">
             <button onClick={onDesktop}>

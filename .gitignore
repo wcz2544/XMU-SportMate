@@ -24,3 +24,5 @@ release/
 *.log
 desktop-settings.json
 desktop-profile/
+.mac-build/
+.DS_Store

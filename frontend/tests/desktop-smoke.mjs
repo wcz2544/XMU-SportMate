@@ -11,7 +11,9 @@ const packaged = Boolean(process.env.SPORTMATE_PACKAGED_EXE);
 const live = process.env.SPORTMATE_LIVE_READ === "1";
 const executablePath = packaged
   ? resolve(process.env.SPORTMATE_PACKAGED_EXE)
-  : resolve(project, "desktop/node_modules/electron/dist/electron.exe");
+  : resolve(project, process.platform === "darwin"
+      ? "desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+      : "desktop/node_modules/electron/dist/electron.exe");
 await mkdir(evidence, { recursive: true });
 const electronApp = await electron.launch({
   executablePath,

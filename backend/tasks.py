@@ -5,6 +5,8 @@ import json
 import logging
 import os
 from pathlib import Path
+
+from .paths import data_directory
 import re
 import secrets
 import sqlite3
@@ -61,7 +63,7 @@ def clock_text(value):
 
 class TaskStore:
     def __init__(self,path=None):
-        default=Path(os.environ.get('LOCALAPPDATA',Path.home()))/'XMU SportMate'/'tasks.sqlite3'
+        default=data_directory()/'tasks.sqlite3'
         self.path=Path(path or os.environ.get('SPORTMATE_TASKS_PATH',default))
 
     @contextmanager

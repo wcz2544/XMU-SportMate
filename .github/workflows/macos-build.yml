@@ -1,0 +1,73 @@
+name: macOS build
+
+on:
+  push:
+    branches:
+      - codex/macos-support
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Build and verify DMG
+        run: bash Build-macOS.sh "$RUNNER_TEMP/sportmate-build" "$RUNNER_TEMP/sportmate-release"
+      - name: Verify native Keychain using isolated fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/sportmate-release"
+          app="$(find "$release" -maxdepth 2 -type d -name 'XMU SportMate.app' -print -quit)"
+          keychain="$RUNNER_TEMP/sportmate-test.keychain-db"
+          original="$(security default-keychain -d user | tr -d ' "' )"
+          password="$(openssl rand -hex 16)"
+          security create-keychain -p "$password" "$keychain"
+          trap 'security default-keychain -d user -s "$original"; security delete-keychain "$keychain"' EXIT
+          security unlock-keychain -p "$password" "$keychain"
+          security default-keychain -d user -s "$keychain"
+          "$app/Contents/Resources/backend/SportMateBackend" --check-keychain
+      - name: Run packaged desktop regression
+        shell: bash
+        env:
+          SPORTMATE_LIVE_READ: '0'
+        run: |
+          set -euo pipefail
+          release="$RUNNER_TEMP/sportmate-release"
+          app="$(find "$release" -maxdepth 2 -type d -name 'XMU SportMate.app' -print -quit)"
+          export SPORTMATE_BACKEND_PYTHON="$RUNNER_TEMP/sportmate-build/venv/bin/python"
+          export SPORTMATE_PACKAGED_EXE="$app/Contents/MacOS/XMU SportMate"
+          export SPORTMATE_DESKTOP_DATA_DIR="$RUNNER_TEMP/sportmate-offline"
+          export SPORTMATE_UI_EVIDENCE="$RUNNER_TEMP/sportmate-evidence"
+          node frontend/tests/desktop-smoke.mjs
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: XMU-SportMate-V1.2-macOS-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/sportmate-release/*.dmg
+            ${{ runner.temp }}/sportmate-release/SHA256SUMS-macOS-*.txt
+            ${{ runner.temp }}/sportmate-evidence/*.json
+            ${{ runner.temp }}/sportmate-evidence/*.png
+          if-no-files-found: error
+          retention-days: 7
