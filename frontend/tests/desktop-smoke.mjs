@@ -25,7 +25,7 @@ const report = { packaged, live };
 try {
   const page = await electronApp.firstWindow({ timeout: 90000 });
   await page.waitForLoadState("domcontentloaded");
-  await page.getByText("本地应用 · V1.2", { exact: true }).waitFor();
+  await page.getByText("本地应用", { exact: true }).waitFor();
   base = new URL(page.url()).origin;
   const errors = [];
   page.on("pageerror", err => errors.push(err.message));

@@ -697,7 +697,7 @@ export default function App() {
             />
             <div>
               <strong>{connected ? "已连接学校系统" : "未连接学校系统"}</strong>
-              <small>本地应用 · V1.2</small>
+              <small>本地应用</small>
             </div>
           </div>
         </div>
@@ -1611,7 +1611,7 @@ export default function App() {
             </div>
           )}
           <footer>
-            <span>厦大运动助手 · V1.2</span>
+            <span>厦大运动助手</span>
             <span>学校数据与操作以官方系统为准</span>
           </footer>
         </main>

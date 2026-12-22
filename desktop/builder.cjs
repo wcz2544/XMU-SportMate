@@ -16,6 +16,6 @@ module.exports = {
   nsis: {
     oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true, createStartMenuShortcut: true,
-    artifactName: 'XMU-SportMate-V1.2-Windows-x64-Setup.${ext}',
+    artifactName: 'XMU-SportMate-Windows-x64-Setup.${ext}',
   },
 };

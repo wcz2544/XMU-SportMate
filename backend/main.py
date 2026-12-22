@@ -1,4 +1,4 @@
-"""FastAPI entry point for the local SportMate V1.2 dashboard."""
+"""FastAPI entry point for the local SportMate dashboard."""
 
 from pathlib import Path
 import os

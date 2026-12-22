@@ -1,12 +1,12 @@
-# XMU SportMate V1.2
+# XMU SportMate
 
-厦大体育场馆本地预约助手。V1.2 基于 V1.1 的功能提供 Windows 桌面应用、系统托盘、后台运行及 Windows 结果通知。
+厦大体育场馆本地预约助手。本项目基于此前版本提供 Windows 桌面应用、系统托盘、后台运行及 Windows 结果通知。
 
 ## Windows 桌面版
 
-Windows 10/11 x64。若通过 Git 克隆源码，请先按下方构建说明生成 release 目录中的安装包和免安装版。
+Windows 10/11 x64。可从 [GitHub Releases](https://github.com/wcz2544/XMU-SportMate/releases) 下载 Windows 安装包，也可按下方说明从源码构建。
 
-- 安装版：双击 `release/XMU-SportMate-V1.2-Windows-x64-Setup.exe`，可选择安装目录。安装包为未签名的本地开发版本。
+- 安装版：双击 `release/XMU-SportMate-Windows-x64-Setup.exe`，可选择安装目录。安装包为未签名的本地开发版本。
 - 免安装版：保持 `release/win-unpacked/` 目录完整，双击其中的 `XMU SportMate.exe` 即可。客户端已包含 Electron、Python、网页和 OCR 模型，无需单独安装 Python 或 Node.js。
 - 主窗口右上角关闭按钮将窗口隐藏至系统托盘，后台服务和定时任务继续运行。托盘图标可双击打开窗口，右键管理 Windows 结果通知、隐藏窗口或退出。
 - 退出时会检查定时任务；运行中任务结束前暂缓退出，存在待执行任务时提示确认。电脑关机、休眠或退出应用期间不会执行后台任务。
@@ -26,7 +26,7 @@ powershell -ExecutionPolicy Bypass -File .\Start-SportMate.ps1
 
 登录完成后，选择运动类型、校区、场馆、运动项目，查看学校返回的场次。可使用日期或有余量筛选，点击「刷新余量」获取最新结果。
 
-## V1.2 的使用方式
+## 使用方式
 
 - **场馆预约**：官方目录动态显示校区、运动类型和场馆。选择具体项目后查询余量，支持场馆名称搜索、日期筛选、有余量筛选、分页以及收藏。收费场次或要求同行人的项目仍可查看学校返回的余量。
 - **我的预约**：分页查看官方预约记录，通过详情核对日期、时段、场地及订单状态，明确确认后取消免费有效场次。
@@ -84,7 +84,7 @@ python -m pip install -r requirements-dev.txt
 python -B -m pytest -q -p no:cacheprovider tests
 ```
 
-浏览器回归采用 Playwright 的本地模拟接口。先启动 V1.2 服务并安装前端依赖，然后运行（需要已安装 Chrome，也可使用 `SPORTMATE_CHROME` 环境变量指定浏览器路径）：
+浏览器回归采用 Playwright 的本地模拟接口。先启动服务并安装前端依赖，然后运行（需要已安装 Chrome，也可使用 `SPORTMATE_CHROME` 环境变量指定浏览器路径）：
 
 ```powershell
 node frontend/tests/ui-regression.mjs
@@ -93,7 +93,7 @@ node frontend/tests/tasks-ui-regression.mjs
 
 浏览器验收证据可通过 `SPORTMATE_UI_EVIDENCE` 指定输出目录。模拟测试不创建真实预约，真实验收报告见 `VALIDATION.md`。
 
-真实登录前请确认连接校园网或校方提供的接入方式。场次余量和预约资格由学校服务器提供，刷新时可能发生变化。V1.2 支持单人免费场次预约及取消，付费场次和要求添加同行人的场次仅支持查询。
+真实登录前请确认连接校园网或校方提供的接入方式。场次余量和预约资格由学校服务器提供，刷新时可能发生变化。本项目支持单人免费场次预约及取消，付费场次和要求添加同行人的场次仅支持查询。
 
 ## 复用与许可
 

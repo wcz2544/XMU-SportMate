@@ -18,5 +18,5 @@ if (!(Test-Path -LiteralPath (Join-Path $project 'frontend\dist\index.html'))) {
 }
 Set-Location -LiteralPath $project
 $env:PYTHONUTF8 = '1'
-Write-Host 'SportMate V1.2 is starting. Open http://127.0.0.1:8769/ in your browser.'
+Write-Host 'SportMate is starting. Open http://127.0.0.1:8769/ in your browser.'
 & $python -B -m uvicorn backend.main:app --host 127.0.0.1 --port 8769 --no-access-log --log-level warning
