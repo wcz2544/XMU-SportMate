@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="334" viewBox="0 0 1200 334"
+     role="img" aria-labelledby="pa-title pa-desc">
+  <title id="pa-title">XMU SportMate 双平台架构：共用业务层与系统专属层</title>
+  <desc id="pa-desc">上方为跨平台共用业务层（认证、场馆目录、定时任务、本地 OCR 与 SQLite），下方分为 Windows 专属层与 macOS 专属层。</desc>
+
+  <rect width="1200" height="334" rx="22" fill="#F5F7F6" stroke="#D7E2DC" stroke-width="1.5"/>
+
+  <!-- Shared Layer -->
+  <g transform="translate(40 30)">
+    <rect width="1120" height="114" rx="16" fill="#0F1714"/>
+    <text x="28" y="38"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="21" font-weight="700" fill="#EDF4EF">
+      共用层 · Shared Core
+    </text>
+    <text x="1092" y="38" text-anchor="end"
+          font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="17" font-weight="600" fill="#78C9A4">
+      WINDOWS &amp; MACOS
+    </text>
+
+    <g transform="translate(28 54)">
+      <rect x="0" y="0" width="250" height="42" rx="10" fill="#1A2B24" stroke="#2F493E" stroke-width="1.2"/>
+      <text x="125" y="27" text-anchor="middle"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+            font-size="18" font-weight="600" fill="#DCEAE2">CAS / 企微认证</text>
+
+      <rect x="270" y="0" width="250" height="42" rx="10" fill="#1A2B24" stroke="#2F493E" stroke-width="1.2"/>
+      <text x="395" y="27" text-anchor="middle"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+            font-size="18" font-weight="600" fill="#DCEAE2">场馆目录与余量</text>
+
+      <rect x="540" y="0" width="250" height="42" rx="10" fill="#1A2B24" stroke="#2F493E" stroke-width="1.2"/>
+      <text x="665" y="27" text-anchor="middle"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+            font-size="18" font-weight="600" fill="#DCEAE2">单次定时预约任务</text>
+
+      <rect x="810" y="0" width="254" height="42" rx="10" fill="#1A2B24" stroke="#2F493E" stroke-width="1.2"/>
+      <text x="937" y="27" text-anchor="middle"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+            font-size="18" font-weight="600" fill="#DCEAE2">本地 OCR · SQLite</text>
+    </g>
+  </g>
+
+  <!-- Connectors -->
+  <g stroke="#167453" stroke-width="2.5" stroke-dasharray="5 5" fill="none">
+    <line x1="312" y1="144" x2="312" y2="178"/>
+    <line x1="888" y1="144" x2="888" y2="178"/>
+  </g>
+  <circle cx="312" cy="178" r="5" fill="#167453"/>
+  <circle cx="888" cy="178" r="5" fill="#167453"/>
+
+  <!-- Windows Native Layer -->
+  <g transform="translate(40 182)">
+    <rect width="544" height="124" rx="16" fill="#FFFFFF" stroke="#D2DFD8" stroke-width="1.5"/>
+    <rect x="24" y="20" width="12" height="24" rx="4" fill="#167453"/>
+    <text x="48" y="39"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="22" font-weight="700" fill="#162820">Windows 专属层</text>
+    <text x="520" y="38" text-anchor="end"
+          font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="16" font-weight="600" fill="#4B695B">WIN 10/11 X64</text>
+    <text x="24" y="75"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#324B3F">DPAPI 凭据加密 · 系统托盘 · Windows 原生通知</text>
+    <text x="24" y="104"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#324B3F">系统执行状态防休眠 · NSIS 安装包 / 免安装版</text>
+  </g>
+
+  <!-- macOS Native Layer -->
+  <g transform="translate(616 182)">
+    <rect width="544" height="124" rx="16" fill="#FFFFFF" stroke="#D2DFD8" stroke-width="1.5"/>
+    <rect x="24" y="20" width="12" height="24" rx="4" fill="#167453"/>
+    <text x="48" y="39"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="22" font-weight="700" fill="#162820">macOS 专属层</text>
+    <text x="520" y="38" text-anchor="end"
+          font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="16" font-weight="600" fill="#4B695B">MACOS 13+</text>
+    <text x="24" y="75"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#324B3F">系统钥匙串 · 菜单栏 / Dock 角标 · 系统通知</text>
+    <text x="24" y="104"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#324B3F">电源断言防休眠 · arm64 / x64 双架构 DMG</text>
+  </g>
+</svg>

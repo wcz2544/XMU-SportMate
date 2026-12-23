@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="112" viewBox="0 0 1200 112"
+     role="img" aria-labelledby="s2-title s2-desc">
+  <title id="s2-title">02 核心能力与预约流程</title>
+  <desc id="s2-desc">章节标题：介绍场馆余量查询、定时任务、自动重新认证与预约订单流程。</desc>
+  <rect width="1200" height="112" rx="20" fill="#0F1714"/>
+  <rect x="28" y="28" width="56" height="56" rx="14" fill="#167453"/>
+  <text x="56" y="65" text-anchor="middle"
+        font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="24" font-weight="800" fill="#FFFFFF">02</text>
+  <text x="108" y="68"
+        font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+        font-size="40" font-weight="800" fill="#EDF4EF">核心能力与预约流程</text>
+  <path d="M840 56 H886 L894 40 L904 72 L912 56 H940"
+        fill="none" stroke="#2D4A3D" stroke-width="2.5"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="1156" y="64" text-anchor="end"
+        font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="18" font-weight="600" fill="#78C9A4">CAPABILITIES</text>
+</svg>

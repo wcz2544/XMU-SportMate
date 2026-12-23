@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="270" viewBox="0 0 1200 270"
+     role="img" aria-labelledby="wf-title wf-desc">
+  <title id="wf-title">XMU SportMate 单次免费预约与定时任务流程</title>
+  <desc id="wf-desc">四步流程：安全认证、余量筛选、首选与备选调度、本地验证码核对与结果通知。</desc>
+
+  <rect width="1200" height="270" rx="22" fill="#0F1714"/>
+
+  <text x="52" y="48"
+        font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+        font-size="22" font-weight="700" fill="#EDF4EF">
+    单次免费预约工作流
+  </text>
+  <text x="1148" y="48" text-anchor="end"
+        font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+        font-size="17" fill="#78C9A4">
+    1 TASK · 1 FREE BOOKING
+  </text>
+
+  <!-- Step 1 -->
+  <g transform="translate(52 76)">
+    <rect width="246" height="156" rx="16" fill="#17241E" stroke="#293E34" stroke-width="1.4"/>
+    <text x="22" y="38"
+          font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="18" font-weight="700" fill="#78C9A4">STEP 01</text>
+    <text x="22" y="76"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="24" font-weight="700" fill="#EDF4EF">安全认证</text>
+    <text x="22" y="109"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#A3B8AC">CAS 密码或企微扫码</text>
+    <text x="22" y="136"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#A3B8AC">会话系统级加密保存</text>
+  </g>
+
+  <!-- Arrow 1 -->
+  <path d="M306 154 H326 M318 146 L326 154 L318 162"
+        fill="none" stroke="#78C9A4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 2 -->
+  <g transform="translate(335 76)">
+    <rect width="246" height="156" rx="16" fill="#17241E" stroke="#293E34" stroke-width="1.4"/>
+    <text x="22" y="38"
+          font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="18" font-weight="700" fill="#78C9A4">STEP 02</text>
+    <text x="22" y="76"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="24" font-weight="700" fill="#EDF4EF">筛选场次</text>
+    <text x="22" y="109"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#A3B8AC">按校区、项目、日期</text>
+    <text x="22" y="136"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#A3B8AC">过滤有余量免费场地</text>
+  </g>
+
+  <!-- Arrow 2 -->
+  <path d="M589 154 H609 M601 146 L609 154 L601 162"
+        fill="none" stroke="#78C9A4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 3 -->
+  <g transform="translate(618 76)">
+    <rect width="246" height="156" rx="16" fill="#17241E" stroke="#293E34" stroke-width="1.4"/>
+    <text x="22" y="38"
+          font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="18" font-weight="700" fill="#78C9A4">STEP 03</text>
+    <text x="22" y="76"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="24" font-weight="700" fill="#EDF4EF">定时与 OCR</text>
+    <text x="22" y="109"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#A3B8AC">按首选/备选顺序尝试</text>
+    <text x="22" y="136"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#A3B8AC">本地 ddddocr 识别提交</text>
+  </g>
+
+  <!-- Arrow 3 -->
+  <path d="M872 154 H892 M884 146 L892 154 L884 162"
+        fill="none" stroke="#78C9A4" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 4 -->
+  <g transform="translate(901 76)">
+    <rect width="247" height="156" rx="16" fill="#1A3328" stroke="#459A76" stroke-width="1.6"/>
+    <text x="22" y="38"
+          font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+          font-size="18" font-weight="700" fill="#9EE0C0">STEP 04</text>
+    <text x="22" y="76"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="24" font-weight="700" fill="#FFFFFF">核对与通知</text>
+    <text x="22" y="109"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#CEE7DA">回查官方订单防重复</text>
+    <text x="22" y="136"
+          font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+          font-size="18" fill="#CEE7DA">推送桌面或浏览器通知</text>
+  </g>
+</svg>

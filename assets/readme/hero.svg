@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="380" viewBox="0 0 1200 380"
+     role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">XMU SportMate — 厦大体育场馆本地预约助手</title>
+  <desc id="hero-desc">面向厦门大学师生的 Windows 与 macOS 桌面应用，支持查余量、单次免费定时预约、订单管理、本地 OCR、系统托盘与结果通知。</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0E1713"/>
+      <stop offset="55%" stop-color="#121E19"/>
+      <stop offset="100%" stop-color="#0B1310"/>
+    </linearGradient>
+    <linearGradient id="icon-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#198660"/>
+      <stop offset="100%" stop-color="#106648"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#78C9A4" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#78C9A4" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#78C9A4" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="canvas-clip">
+      <rect width="1200" height="380" rx="26"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#canvas-clip)">
+    <!-- Canvas -->
+    <rect width="1200" height="380" fill="url(#bg)"/>
+
+    <!-- Subtle athletic court-line geometry (low contrast, purely structural) -->
+    <g stroke="#20322A" stroke-width="1.5" fill="none" opacity="0.75">
+      <circle cx="940" cy="190" r="240"/>
+      <circle cx="940" cy="190" r="140"/>
+      <line x1="670" y1="0" x2="670" y2="380"/>
+      <line x1="0" y1="316" x2="670" y2="316" stroke-opacity="0.45"/>
+    </g>
+
+    <!-- Subtle emerald horizon pulse rule -->
+    <rect x="0" y="376" width="1200" height="4" fill="url(#glow)"/>
+
+    <!-- Left column: Identity & Value -->
+    <g id="title-block" transform="translate(62 50)">
+      <!-- App Icon matching desktop/icon.png -->
+      <rect x="0" y="0" width="70" height="70" rx="18" fill="url(#icon-grad)"/>
+      <path d="M12 37 H25 L32 19 L42 52 L49 34 H58"
+            fill="none" stroke="#FFFFFF" stroke-width="6"
+            stroke-linecap="round" stroke-linejoin="round"/>
+
+      <!-- Eyebrow pill -->
+      <rect x="88" y="17" width="302" height="36" rx="18"
+            fill="#1A2B24" stroke="#2D463B" stroke-width="1.2"/>
+      <circle cx="109" cy="35" r="5" fill="#78C9A4"/>
+      <text x="124" y="41"
+            font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+            font-size="16" font-weight="600" fill="#B6D3C3" letter-spacing="0.8">
+        WINDOWS · MACOS · LOCAL
+      </text>
+
+      <!-- Project Name -->
+      <text x="0" y="142"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif"
+            font-size="60" font-weight="800" fill="#EDF4EF" letter-spacing="-1">
+        XMU SportMate
+      </text>
+
+      <!-- Plain-language value -->
+      <text x="0" y="190"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif"
+            font-size="28" font-weight="600" fill="#C7DDD0">
+        厦大体育场馆本地预约助手
+      </text>
+
+      <!-- Supporting summary -->
+      <text x="0" y="226"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif"
+            font-size="19" fill="#8FA89A">
+        查余量 · 定时预约 · 订单管理 · 托盘后台与系统通知
+      </text>
+
+      <!-- Compact fact pills -->
+      <g transform="translate(0 258)">
+        <rect x="0" y="0" width="166" height="36" rx="10" fill="#17241E" stroke="#293E34" stroke-width="1.2"/>
+        <text x="83" y="24" text-anchor="middle"
+              font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+              font-size="17" font-weight="600" fill="#D4E5DB">DPAPI / 钥匙串</text>
+
+        <rect x="180" y="0" width="162" height="36" rx="10" fill="#17241E" stroke="#293E34" stroke-width="1.2"/>
+        <text x="261" y="24" text-anchor="middle"
+              font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+              font-size="17" font-weight="600" fill="#D4E5DB">本地 ddddocr</text>
+
+        <rect x="356" y="0" width="166" height="36" rx="10" fill="#17241E" stroke="#293E34" stroke-width="1.2"/>
+        <text x="439" y="24" text-anchor="middle"
+              font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+              font-size="17" font-weight="600" fill="#D4E5DB">单次免费预约</text>
+      </g>
+    </g>
+
+    <!-- Connector pulse between identity and task card -->
+    <path d="M618 190 H656 L666 172 L678 208 L688 190 H710"
+          fill="none" stroke="#78C9A4" stroke-width="2.5"
+          stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+
+    <!-- Right column: Native Task & Court Slot Preview -->
+    <g id="project-proof" transform="translate(710 42)">
+      <rect x="0" y="0" width="430" height="296" rx="18"
+            fill="#16231D" stroke="#2C4238" stroke-width="1.5"/>
+
+      <!-- Card Header -->
+      <circle cx="28" cy="34" r="6" fill="#78C9A4"/>
+      <text x="44" y="40"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+            font-size="20" font-weight="700" fill="#EDF4EF">
+        翔安校区 · 乒乓球室
+      </text>
+      <rect x="314" y="18" width="94" height="30" rx="8" fill="#1E3128"/>
+      <text x="361" y="39" text-anchor="middle"
+            font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+            font-size="15" font-weight="600" fill="#8FD4B3">
+        示例任务
+      </text>
+
+      <line x1="22" y1="62" x2="408" y2="62" stroke="#25382F" stroke-width="1.2"/>
+
+      <!-- Slot 1: Preferred (Full -> Fallback) -->
+      <g transform="translate(22 82)">
+        <rect x="0" y="0" width="386" height="66" rx="12"
+              fill="#121D18" stroke="#24372E" stroke-width="1.2"/>
+        <text x="18" y="29"
+              font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+              font-size="20" font-weight="700" fill="#B8C9C0">
+          09:00–10:30
+        </text>
+        <text x="18" y="51"
+              font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+              font-size="16" fill="#7E9789">
+          首选时段 · 已满，顺延备选
+        </text>
+        <rect x="302" y="17" width="66" height="30" rx="8" fill="#1F2E27"/>
+        <text x="335" y="38" text-anchor="middle"
+              font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+              font-size="16" font-weight="600" fill="#8CA497">
+          0 / 1
+        </text>
+      </g>
+
+      <!-- Slot 2: Backup 1 (Matched & Free) -->
+      <g transform="translate(22 160)">
+        <rect x="0" y="0" width="386" height="72" rx="12"
+              fill="#1C352A" stroke="#4CA17C" stroke-width="1.8"/>
+        <text x="18" y="31"
+              font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+              font-size="21" font-weight="700" fill="#FFFFFF">
+          10:30–12:00
+        </text>
+        <text x="18" y="55"
+              font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+              font-size="16" font-weight="600" fill="#9EE0C0">
+          备选 1 命中 · 免费单人场地
+        </text>
+        <rect x="288" y="19" width="80" height="32" rx="8" fill="#167453"/>
+        <text x="328" y="41" text-anchor="middle"
+              font-family="ui-monospace, Cascadia Mono, SFMono-Regular, Menlo, Consolas, monospace"
+              font-size="17" font-weight="700" fill="#FFFFFF">
+          1 / 1
+        </text>
+      </g>
+
+      <!-- Footer safeguard strip -->
+      <g transform="translate(22 248)">
+        <circle cx="10" cy="14" r="4.5" fill="#78C9A4"/>
+        <text x="24" y="20"
+              font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif"
+              font-size="16" font-weight="500" fill="#9DB6A8">
+          官方订单回查 · SQLite 防重复 · 后台防休眠
+        </text>
+      </g>
+    </g>
+  </g>
+</svg>
