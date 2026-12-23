@@ -16,7 +16,7 @@ class Preferences(BaseModel):
     default_category: str = Field(default='', pattern=r'^\d{0,12}$')
     date_filter: Literal['all','today','tomorrow'] = 'all'
     available_only: bool = False
-    auto_restore: bool = False
+    auto_restore: bool = True
 
 
 class Favorite(BaseModel):

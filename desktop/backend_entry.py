@@ -53,34 +53,64 @@ def check_ocr():
     print('OCR_PACKAGE_CHECK=OK')
 
 
-def check_keychain():
-    # Use a unique account in the OS Keychain, with synthetic data only.
+def check_credentials():
+    # Verify packaged OS storage and the CAS cipher with synthetic credentials.
     import tempfile
     from pathlib import Path
-    from backend.service import SessionStore
+    from backend.credentials import SessionStore, PasswordStore
+    from backend.vendor.cas_password import encrypt_cas_password
 
-    if sys.platform != 'darwin':
-        raise RuntimeError('macOS Keychain check requires macOS')
-    with tempfile.TemporaryDirectory(prefix='sportmate-keychain-test-') as directory:
+    if sys.platform not in ('win32', 'darwin'):
+        raise RuntimeError('Native credential check requires Windows or macOS')
+    with tempfile.TemporaryDirectory(prefix='sportmate-credentials-test-') as directory:
         path = Path(directory) / 'session.bin'
         store = SessionStore(path)
+        password_path = Path(directory) / 'credentials.bin'
+        passwords = PasswordStore(password_path)
         try:
-            assert store.load() is None
+            assert store.load() is None and passwords.load() is None
             store.save('fixture-session', 'fixture-account')
-            restored = SessionStore(path)
-            assert restored.load() == 'fixture-session'
-            assert restored.load_uid() == 'fixture-account'
-            assert not path.exists()
-            restored.clear()
-            assert store.load() is None
+            passwords.save('fixture-user', 'fixture-password', 'fixture-account')
+            assert SessionStore(path).load() == 'fixture-session'
+            assert SessionStore(path).load_uid() == 'fixture-account'
+            assert PasswordStore(password_path).load()['password'] == 'fixture-password'
+            if sys.platform == 'darwin':
+                assert not path.exists() and not password_path.exists()
+            else:
+                assert b'fixture-password' not in password_path.read_bytes()
+            assert encrypt_cas_password('fixture-password', '0123456789abcdef') != 'fixture-password'
+            store.clear()
+            assert store.load() is None and passwords.load() is not None
+            passwords.clear()
+            assert passwords.load() is None
         finally:
             store.clear()
-    print('KEYCHAIN_PACKAGE_CHECK=OK')
+            passwords.clear()
+    print('CREDENTIALS_PACKAGE_CHECK=OK')
+
+
+def check_power():
+    from backend.power import desktop_power_guard
+    guard = desktop_power_guard()
+    assert guard.supported
+    try:
+        guard.update(True)
+        assert guard.active and not guard.error
+        if sys.platform == 'darwin':
+            import subprocess
+            result = subprocess.run(['/usr/bin/pmset', '-g', 'assertions'], capture_output=True, text=True, check=True)
+            assert 'XMU SportMate pending reservation task' in result.stdout
+    finally:
+        guard.close()
+    assert not guard.active
+    print('POWER_PACKAGE_CHECK=OK')
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--check-keychain']:
-        check_keychain()
+    if sys.argv[1:] in (['--check-keychain'], ['--check-credentials']):
+        check_credentials()
+    elif sys.argv[1:] == ['--check-power']:
+        check_power()
     elif sys.argv[1:] == ['--check-ocr']:
         check_ocr()
     else:

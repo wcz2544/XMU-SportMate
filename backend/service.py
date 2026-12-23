@@ -1,20 +1,18 @@
 """Local session, sports availability and single-slot reservation service."""
 
-import hashlib
-import json
-import os
 import sys
+import json
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
 
 from .vendor.cas_client import CasQrLoginClient, AuthenticationUnavailable
+from .vendor.cas_password import CasPasswordLoginClient
 from .vendor.client import ApiClient
 from .vendor.endpoints import XdtyApi
 from .vendor.catalog import Catalog, CatalogError
 from .booking import Bookings, BookingError
-from .paths import data_directory
+from .credentials import SessionStore, PasswordStore
 
 
 class ServiceError(Exception):
@@ -23,64 +21,6 @@ class ServiceError(Exception):
 
 class SessionExpired(ServiceError):
     pass
-
-
-class SessionStore:
-    def __init__(self, path=None):
-        self.path = Path(path or data_directory() / 'session.bin')
-        # Store independent desktop profiles under distinct Keychain accounts.
-        self.keychain_account = hashlib.sha256(str(self.path.resolve()).encode()).hexdigest()
-        self.keychain_service = 'cn.sportmate.desktop.session'
-
-    @staticmethod
-    def _mac_keychain():
-        # Explicitly select the system Keychain; never fall back to a plaintext backend.
-        from keyring.backends.macOS import Keyring
-        return Keyring()
-
-    def _load_data(self):
-        try:
-            if sys.platform == 'darwin':
-                value = self._mac_keychain().get_password(self.keychain_service, self.keychain_account)
-                return json.loads(value) if value else None
-            if sys.platform == 'win32' and self.path.exists():
-                import win32crypt
-                value = win32crypt.CryptUnprotectData(self.path.read_bytes(), None, None, None, 1)[1]
-                return json.loads(value)
-        except Exception:
-            return None
-        return None
-
-    def load(self):
-        return (self._load_data() or {}).get('sid')
-
-    def load_uid(self):
-        return (self._load_data() or {}).get('uid')
-
-    def save(self, sid, uid=None):
-        value = json.dumps({'sid': sid, 'uid': uid})
-        if sys.platform == 'darwin':
-            keychain = self._mac_keychain()
-            # Avoid a Keychain rewrite during session restoration when nothing changed.
-            if keychain.get_password(self.keychain_service, self.keychain_account) != value:
-                keychain.set_password(self.keychain_service, self.keychain_account, value)
-            return
-        if sys.platform != 'win32':
-            return
-        import win32crypt
-        blob = win32crypt.CryptProtectData(value.encode(), None, None, None, None, 1)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_suffix('.tmp')
-        temporary.write_bytes(blob)
-        os.replace(temporary, self.path)
-
-    def clear(self):
-        if sys.platform == 'darwin':
-            keychain = self._mac_keychain()
-            if keychain.get_password(self.keychain_service, self.keychain_account) is not None:
-                keychain.delete_password(self.keychain_service, self.keychain_account)
-            return
-        self.path.unlink(missing_ok=True)
 
 
 class SportsProvider:
@@ -186,33 +126,67 @@ class SportsProvider:
 
 
 class SportMate:
-    def __init__(self, store=None, login_factory=CasQrLoginClient, provider_factory=SportsProvider):
+    AUTHENTICATING = ('initializing', 'waiting', 'scanned', 'verifying', 'password_challenge')
+    HEALTH_INTERVAL = 300
+    PASSWORD_CHALLENGE_SECONDS = 180
+
+    def __init__(self, store=None, login_factory=CasQrLoginClient, provider_factory=SportsProvider,
+                 password_factory=CasPasswordLoginClient, password_store=None):
         self.store = store or SessionStore()
+        self.password_store = password_store
+        if self.password_store is None and isinstance(self.store, SessionStore):
+            self.password_store = PasswordStore(self.store.path.with_name('credentials.bin'))
         self.login_factory = login_factory
+        self.password_factory = password_factory
         self.provider_factory = provider_factory
         self.lock = threading.RLock()
         self.generation = 0
         self.provider = None
         self.qr = None
+        self.password_captcha = None
+        self.pending_password = None
         self.status = 'signed_out'
-        self.message = '请使用企业微信扫码登录厦大统一身份认证。'
+        self.message = '请使用账号密码或企业微信扫码登录厦大统一身份认证。'
         self.saved_session = bool(self.store.load())
+        self.saved_password = bool(self._remembered())
+        self.manual_logout = False
         self.checked_at = None
+        self.reauth_blocked = False
+        self.auto_restore_enabled = lambda: True
+        self.maintenance_stop = threading.Event()
+        self.maintenance_thread = None
+
+    def _remembered(self):
+        return self.password_store.load() if self.password_store else None
 
     def snapshot(self):
         with self.lock:
             return dict(status=self.status, message=self.message, qr_ready=self.qr is not None,
-                        saved_session=self.saved_session, checked_at=self.checked_at)
+                        password_captcha_ready=self.password_captcha is not None,
+                        saved_password=self.saved_password, saved_session=self.saved_session,
+                        checked_at=self.checked_at, generation=self.generation)
+
+    def _discard_pending_password(self):
+        if self.pending_password:
+            self.pending_password[0].session.close()
+        self.pending_password = None
+        self.password_captcha = None
+
+    def _begin_auth(self, status, message):
+        self.generation += 1
+        self._discard_pending_password()
+        self._close_provider()
+        self.qr = None
+        self.status, self.message = status, message
+        return self.generation
 
     def start_login(self):
         with self.lock:
-            if self.status in ('initializing', 'waiting', 'scanned', 'verifying'):
+            if self.status in self.AUTHENTICATING:
                 return self.snapshot()
-            self.generation += 1
-            generation = self.generation
-            self.status, self.message = 'initializing', '正在向厦大认证服务申请二维码…'
-            self._close_provider()
-            self.qr = None
+            self.reauth_blocked = True
+            self.manual_logout = True
+            generation = self._begin_auth('initializing', '正在向厦大认证服务申请二维码…')
             threading.Thread(target=self._login_worker, args=(generation,), daemon=True).start()
             return self.snapshot()
 
@@ -223,29 +197,47 @@ class SportMate:
             self.status, self.message, self.qr = status, message, qr
             return True
 
-    def _activate(self, generation, sid, uid=None):
+    def _activate(self, generation, sid, uid=None, expected_uid=None):
         provider = self.provider_factory(sid)
-        if hasattr(provider,'bind_uid'):
-            provider.bind_uid(uid)
-        provider.verify()
-        with self.lock:
-            if generation != self.generation:
-                if hasattr(provider, 'close'):
-                    provider.close()
-                return
-            self._close_provider()
-            self.provider = provider
-            try:
-                if isinstance(self.store,SessionStore):
-                    self.store.save(sid, getattr(getattr(provider,'api',None),'_uid',None))
-                else:
-                    self.store.save(sid)
-                self.saved_session = True
-                note = '登录成功，学校会话已验证。'
-            except Exception:
-                note = '登录成功，凭据无法加密保存，本次运行仍可查询。'
-            self.checked_at = datetime.now().astimezone().isoformat(timespec='seconds')
-            self._transition(generation, 'connected', note)
+        try:
+            if hasattr(provider, 'bind_uid'):
+                provider.bind_uid(uid)
+            provider.verify()
+            verified_uid = getattr(getattr(provider, 'api', None), '_uid', None) or uid
+            if expected_uid and str(verified_uid) != str(expected_uid):
+                raise AuthenticationUnavailable('重新认证的学校账号与保存的账号不一致。')
+            with self.lock:
+                if generation != self.generation:
+                    return None
+                self._close_provider()
+                self.manual_logout = False
+                self.reauth_blocked = False
+                self.provider = provider
+                provider = None
+                try:
+                    if isinstance(self.store, SessionStore):
+                        self.store.save(sid, verified_uid)
+                    else:
+                        self.store.save(sid)
+                    self.saved_session = True
+                    note = '登录成功，学校会话已验证。'
+                except Exception:
+                    self.saved_session = False
+                    note = '登录成功，凭据无法加密保存，本次运行仍可查询。'
+                remembered = self._remembered()
+                if remembered and (not verified_uid or remembered['uid'] != str(verified_uid)):
+                    try:
+                        self.password_store.clear()
+                        self.saved_password = False
+                    except Exception:
+                        self.reauth_blocked = True
+                        note += ' 旧账号的密码未能清除，请检查系统凭据存储。'
+                self.checked_at = datetime.now().astimezone().isoformat(timespec='seconds')
+                self._transition(generation, 'connected', note)
+                return str(verified_uid) if verified_uid else ''
+        finally:
+            if provider is not None and hasattr(provider, 'close'):
+                provider.close()
 
     def _login_worker(self, generation):
         client = self.login_factory()
@@ -264,7 +256,7 @@ class SportMate:
                     if not self._transition(generation, 'verifying', '正在验证学校体育预约会话…'):
                         return
                     result = client.exchange_and_login()
-                    self._activate(generation, result['phpsessid'], result.get('auth_params',{}).get('uid'))
+                    self._activate(generation, result['phpsessid'], result.get('auth_params', {}).get('uid'))
                     return
                 if code == '2':
                     self._transition(generation, 'scanned', '已扫码，请在手机点击确认。', image)
@@ -279,38 +271,232 @@ class SportMate:
             if hasattr(client, 'session'):
                 client.session.close()
 
+    def start_password(self, username, password, remember):
+        with self.lock:
+            if self.status in self.AUTHENTICATING:
+                return self.snapshot()
+            self.reauth_blocked = True
+            self.manual_logout = True
+            generation = self._begin_auth('verifying', '正在核对学校账号登录要求…')
+        client = self.password_factory()
+        retained = False
+        try:
+            image = client.begin(username)
+            if image is not None:
+                with self.lock:
+                    if generation == self.generation:
+                        self.pending_password = (client, username, password, remember, generation,
+                                                 time.monotonic() + self.PASSWORD_CHALLENGE_SECONDS)
+                        self.password_captcha = image
+                        self.status, self.message = 'password_challenge', '请输入学校登录验证码。'
+                        retained = True
+                    return self.snapshot()
+            self._submit_password(client, username, password, remember, generation)
+        except AuthenticationUnavailable as error:
+            self._transition(generation, 'error', str(error))
+        except Exception:
+            self._transition(generation, 'error', '学校账号登录失败，请检查网络或使用扫码登录。')
+        finally:
+            if not retained:
+                client.session.close()
+        return self.snapshot()
+
+    def confirm_password(self, captcha):
+        with self.lock:
+            pending = self.pending_password
+            if not pending or time.monotonic() >= pending[-1]:
+                self._discard_pending_password()
+                self._transition(self.generation, 'error', '学校登录验证码已过期，请重新登录。')
+                return self.snapshot()
+            client, username, password, remember, generation, _ = pending
+            self.pending_password = None
+            self.password_captcha = None
+            self.status, self.message = 'verifying', '正在验证账号密码及验证码…'
+        try:
+            self._submit_password(client, username, password, remember, generation, captcha)
+        except AuthenticationUnavailable as error:
+            self._transition(generation, 'error', str(error))
+        except Exception:
+            self._transition(generation, 'error', '学校登录未完成，请重新登录。')
+        finally:
+            client.session.close()
+        return self.snapshot()
+
+    def _submit_password(self, client, username, password, remember, generation, captcha=''):
+        result = client.submit(password, captcha)
+        uid = self._activate(generation, result['phpsessid'], result.get('auth_params', {}).get('uid'))
+        with self.lock:
+            if uid is None or generation != self.generation or not self.password_store:
+                return
+            try:
+                if remember:
+                    self.password_store.save(username, password, uid)
+                    self.saved_password = True
+                    self.message += ' 已安全保存账号密码。'
+                else:
+                    self.password_store.clear()
+                    self.saved_password = False
+            except Exception:
+                self.reauth_blocked = True
+                self.message += ' 无法更新本机保存的密码，请检查系统凭据存储。'
+
+    def _expire_session(self):
+        self._close_provider()
+        self.saved_session = False
+        try:
+            self.store.clear()
+        except Exception:
+            pass
+        self.status, self.message = 'expired', '学校登录会话已失效。'
+
+    def _recover_locked(self, use_password=True):
+        if self.status in self.AUTHENTICATING:
+            raise ServiceError('登录认证尚未完成。')
+        sid = self.store.load()
+        remembered = self._remembered() if use_password and not self.reauth_blocked else None
+        if not sid and not remembered:
+            raise ServiceError('没有可恢复的登录会话，请重新登录。')
+        generation = self._begin_auth('verifying', '正在核对已保存的会话…')
+        if sid:
+            try:
+                self._activate(generation, sid, self.store.load_uid() if hasattr(self.store, 'load_uid') else None)
+                return self.snapshot()
+            except SessionExpired:
+                self._expire_session()
+            except Exception:
+                self._transition(generation, 'error', '会话核对失败，请检查校园网后重试。')
+                return self.snapshot()
+        if remembered is None:
+            self._transition(generation, 'expired', '学校会话已失效，请重新登录。')
+            return self.snapshot()
+        self._transition(generation, 'verifying', '学校会话已失效，正在使用已保存的账号重新认证…')
+        client = self.password_factory()
+        try:
+            if client.begin(remembered['username']) is not None:
+                raise AuthenticationUnavailable('学校要求登录验证码，请手动完成认证。')
+            result = client.submit(remembered['password'])
+            self._activate(generation, result['phpsessid'], result.get('auth_params', {}).get('uid'),
+                           expected_uid=remembered['uid'])
+        except AuthenticationUnavailable as error:
+            self.reauth_blocked = True
+            self._transition(generation, 'error', str(error))
+        except Exception:
+            self.reauth_blocked = True
+            self._transition(generation, 'error', '自动重新认证未完成，请手动登录。')
+        finally:
+            client.session.close()
+        return self.snapshot()
+
     def restore(self):
         with self.lock:
-            if self.status in ('initializing', 'waiting', 'scanned', 'verifying'):
-                raise ServiceError('正在登录，请先取消当前认证。')
-            sid = self.store.load()
-            if not sid:
-                raise ServiceError('未找到保存的登录会话。')
+            # Explicit user action permits a fresh authentication attempt.
+            self.reauth_blocked = False
+            self.manual_logout = False
+            return self._recover_locked()
+
+    def ensure_session(self):
+        """Check a session before a scheduled write; recover once if expired."""
+        with self.lock:
+            if self.manual_logout:
+                raise SessionExpired('当前账号已主动退出，请重新登录。')
+            if self.provider is not None:
+                try:
+                    self.provider.verify()
+                    return
+                except SessionExpired:
+                    self._expire_session()
+            if self.status in self.AUTHENTICATING:
+                raise ServiceError('登录认证尚未完成。')
+            self._recover_locked(use_password=self.auto_restore_enabled())
+            if self.provider is None:
+                raise SessionExpired(self.message)
+
+    def _maintain_once(self):
+        with self.lock:
+            if self.manual_logout or not self.auto_restore_enabled() or self.status in self.AUTHENTICATING:
+                return
+            # Leave signed-out users alone when no credentials are stored.
+            if self.provider is None and not (self.store.load() or (not self.reauth_blocked and self._remembered())):
+                return
+            # A live manual booking challenge must retain its original session.
+            if self.provider is not None:
+                challenge = getattr(getattr(self.provider, 'bookings', None), 'challenge', None)
+                if challenge and time.monotonic() - challenge[2] <= 120:
+                    return
+            self.ensure_session()
+
+    def start_maintenance(self, enabled):
+        self.auto_restore_enabled = enabled
+        self.maintenance_stop.clear()
+
+        def loop():
+            next_check = 0.0
+            while not self.maintenance_stop.is_set():
+                try:
+                    with self.lock:
+                        if self.pending_password and time.monotonic() >= self.pending_password[-1]:
+                            self._discard_pending_password()
+                            self._transition(self.generation, 'error', '学校登录验证码已过期，请重新登录。')
+                    if time.monotonic() >= next_check:
+                        self._maintain_once()
+                        next_check = time.monotonic() + self.HEALTH_INTERVAL
+                except Exception:
+                    next_check = time.monotonic() + self.HEALTH_INTERVAL
+                self.maintenance_stop.wait(5)
+
+        self.maintenance_thread = threading.Thread(target=loop, name='sportmate-session', daemon=True)
+        self.maintenance_thread.start()
+
+    def stop_maintenance(self):
+        self.maintenance_stop.set()
+        if self.maintenance_thread:
+            self.maintenance_thread.join(timeout=2)
+        with self.lock:
+            self._discard_pending_password()
+
+    def forget_password(self):
+        with self.lock:
+            if self.password_store:
+                try:
+                    self.password_store.clear()
+                    self.saved_password = False
+                except Exception:
+                    raise ServiceError('无法清除保存的账号密码，请检查系统凭据存储。') from None
+            self.reauth_blocked = True
+            return self.snapshot()
+
+    def cancel_login(self):
+        with self.lock:
+            if self.status not in self.AUTHENTICATING:
+                return self.snapshot()
+            self.manual_logout = True
             self.generation += 1
-            generation = self.generation
-            self.status, self.message = 'verifying', '正在核对已保存的会话…'
-        try:
-            self._activate(generation, sid, self.store.load_uid() if hasattr(self.store,'load_uid') else None)
-        except SessionExpired:
-            self.logout()
-            raise
-        except Exception:
-            self._transition(generation, 'error', '会话核对失败，请检查校园网后重试。')
-        return self.snapshot()
+            self._discard_pending_password()
+            self.qr = None
+            self.reauth_blocked = True
+            self.status, self.message = 'signed_out', '已取消登录。'
+            return self.snapshot()
 
     def logout(self):
         with self.lock:
+            self.manual_logout = True
             self.generation += 1
             self._close_provider()
+            self._discard_pending_password()
             self.qr = None
+            self.reauth_blocked = True
             self.saved_session = False
-            self.status, self.message = 'signed_out', '请使用企业微信扫码登录。'
+            self.saved_password = False
+            self.status, self.message = 'signed_out', '已退出学校账号。'
             self.checked_at = None
-            try:
-                self.store.clear()
-            except Exception:
-                # Even if the OS denies deletion, terminate this in-memory session.
-                self.saved_session = bool(self.store.load())
+            errors = False
+            for store in (self.store, self.password_store):
+                if store:
+                    try:
+                        store.clear()
+                    except Exception:
+                        errors = True
+            if errors:
                 self.message = '已注销当前会话，但保存的凭据未能清除，请检查系统凭据存储权限。'
             return self.snapshot()
 
@@ -325,17 +511,19 @@ class SportMate:
                 raise SessionExpired('请先验证学校登录会话。')
             try:
                 return getattr(self.provider, method)(*args)
-            except SessionExpired:
-                self.logout()
+            except (SessionExpired, CatalogError) as error:
+                if isinstance(error, CatalogError) and str(error.status) != '-1':
+                    raise
+                self._expire_session()
+                if self.auto_restore_enabled() and not self.reauth_blocked and self._remembered():
+                    self._recover_locked()
+                    if self.provider is not None:
+                        # Never repeat a booking or cancellation after an ambiguous write.
+                        if method in ('verify', 'home', 'orders'):
+                            return getattr(self.provider, method)(*args)
+                        raise SessionExpired('登录已恢复，请刷新后重新操作。') from None
+                raise SessionExpired(self.message) from None
+            except (ServiceError, BookingError):
                 raise
-            except CatalogError as error:
-                if str(error.status) == '-1':
-                    self.logout()
-                    raise SessionExpired('学校登录会话已失效，请重新扫码。') from None
-                raise
-            except ServiceError:
-                raise
-            except BookingError:
-                raise
-            except Exception as error:
+            except Exception:
                 raise ServiceError('学校接口暂不可用，请检查校园网或稍后刷新。') from None

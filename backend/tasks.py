@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from .paths import data_directory
+from .power import TaskPowerGuard
 import re
 import secrets
 import sqlite3
@@ -99,6 +100,10 @@ class TaskStore:
                        (task_id,spec.model_dump_json(),json.dumps(scope,ensure_ascii=False),account,spec.run_at.timestamp(),now,'queued'))
         return self.get(task_id)
 
+    def pending_count(self):
+        with self.connect() as db:
+            return db.execute("SELECT COUNT(*) FROM tasks WHERE state IN ('queued','running')").fetchone()[0]
+
     def _public(self,row):
         return dict(id=row['id'],spec=json.loads(row['spec']),scope=json.loads(row['scope']),state=row['state'],
                     created_at=clock_text(row['created_at']),started_at=clock_text(row['started_at']),finished_at=clock_text(row['finished_at']),
@@ -189,12 +194,13 @@ def ordered_candidates(slots,spec):
 
 
 class TaskScheduler:
-    def __init__(self,service,store=None):
+    def __init__(self,service,store=None,power=None):
         self.service=service
         self.store=store or TaskStore()
         self.stopping=threading.Event()
         self.thread=None
         self.execution_lock=threading.Lock()
+        self.power = power or TaskPowerGuard()
 
     def start(self):
         if self.thread and self.thread.is_alive():
@@ -219,14 +225,18 @@ class TaskScheduler:
             self.execution_lock.release()
 
     def _loop(self):
-        while not self.stopping.is_set():
-            try:
-                self.run_once()
-            except Exception as error:
-                # A claimed task remains durably running and will be marked unknown
-                # on recovery; no subsequent write is attempted for that task.
-                logger.warning('预约任务调度异常 type=%s',type(error).__name__)
-            self.stopping.wait(1)
+        try:
+            while not self.stopping.is_set():
+                try:
+                    self.power.update(self.store.pending_count() > 0)
+                    self.run_once()
+                    self.power.update(self.store.pending_count() > 0)
+                except Exception as error:
+                    # A claimed task remains durably running and is marked unknown on recovery.
+                    logger.warning('预约任务调度异常 type=%s',type(error).__name__)
+                self.stopping.wait(1)
+        finally:
+            self.power.close()
 
     def create(self,spec):
         with self.service.lock:
@@ -267,7 +277,17 @@ class TaskScheduler:
             if time.time()-task['run_timestamp']>GRACE_SECONDS:
                 return 'missed',{'message':'等待其他操作时超过执行窗口。'}
             provider=self.service.provider
-            if provider is None:
+            if provider is not None:
+                prepared=provider.bookings.challenge
+                if prepared and time.monotonic()-prepared[2]<=120:
+                    return 'failed',{'message':'有手动预约验证码正在确认，本次任务未执行。'}
+            if hasattr(self.service, 'ensure_session'):
+                try:
+                    self.service.ensure_session()
+                except Exception:
+                    return 'failed',{'message':'无法恢复学校登录，请重新认证。'}
+                provider=self.service.provider
+            elif provider is None:
                 if self.service.status in ('initializing','waiting','scanned','verifying'):
                     return 'failed',{'message':'登录认证尚未完成。'}
                 try:
@@ -281,7 +301,8 @@ class TaskScheduler:
             if prepared and time.monotonic()-prepared[2]<=120:
                 return 'failed',{'message':'有手动预约验证码正在确认，本次任务未执行。'}
             try:
-                self.service.query('verify')
+                if not hasattr(self.service, 'ensure_session'):
+                    self.service.query('verify')
                 uid=provider.api.get_uid()
                 if not uid or digest(str(uid))!=task['account_hash']:
                     return 'failed',{'message':'当前学校账号与任务创建账号不一致。'}
@@ -291,6 +312,8 @@ class TaskScheduler:
                 if not scope or scope.get('paid'):
                     return 'failed',{'message':'官方项目已变化或不再免费预约。'}
                 inventory=self.service.query('slots',spec.stadium_id,spec.venue_id)
+                if self.service.provider is not provider:
+                    return 'failed',{'message':'预约准备期间登录会话发生变化，请重新创建任务。'}
                 if inventory['can_choose'] is False or inventory['minimum_people']>1:
                     return 'failed',{'message':'学校未确认单人预约资格。'}
             except Exception:

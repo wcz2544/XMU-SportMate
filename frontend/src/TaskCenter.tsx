@@ -9,6 +9,7 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
+import { useAnimatedNumber } from "./motion";
 
 type Api = <T>(path: string, body?: object) => Promise<T>;
 export type TaskVenue = {
@@ -215,9 +216,19 @@ export default function TaskCenter({
     [confirmed, setConfirmed] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<Task | null>(null);
   const loading = useRef(false);
+  const queuedCount = useAnimatedNumber(
+    tasks.filter((t) => t.state === "queued").length,
+  );
+  const successCount = useAnimatedNumber(
+    tasks.filter((t) => t.state === "success").length,
+  );
+  const unreadCount = useAnimatedNumber(inbox.unread);
+  const [power, setPower] = useState<{supported: boolean; active: boolean; error: boolean} | null>(null);
 
   async function refresh() {
-    setTasks((await api<{ records: Task[] }>("tasks")).records);
+    const data = await api<{ records: Task[]; power?: {supported: boolean; active: boolean; error: boolean} }>("tasks");
+    setTasks(data.records);
+    setPower(data.power ?? null);
   }
   useEffect(() => {
     let active = true;
@@ -308,21 +319,24 @@ export default function TaskCenter({
           <div className="metric-head">
             待执行任务 <Clock size={18} />
           </div>
-          <strong>{tasks.filter((t) => t.state === "queued").length}</strong>
+          <strong>{queuedCount ?? 0}</strong>
           <small>北京时间调度</small>
+          {power?.supported && (
+            <small role="status">{power.error ? "防休眠启用异常" : power.active ? "防休眠已启用 · 可熄屏" : "暂无任务 · 防休眠关闭"}</small>
+          )}
         </div>
         <div className="metric">
           <div className="metric-head">
             已核对成功 <Check size={18} />
           </div>
-          <strong>{tasks.filter((t) => t.state === "success").length}</strong>
+          <strong>{successCount ?? 0}</strong>
           <small>学校订单已确认</small>
         </div>
         <div className="metric">
           <div className="metric-head">
             未读通知 <Bell size={18} />
           </div>
-          <strong>{inbox.unread}</strong>
+          <strong>{unreadCount ?? 0}</strong>
           <small>本地通知中心</small>
         </div>
       </div>

@@ -6,15 +6,17 @@ import secrets
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from .service import SportMate, SessionStore, ServiceError, SessionExpired
 from .vendor.catalog import CatalogError
 from .booking import BookingError
 from .config import ConfigStore, ConfigError, Preferences, Favorite
 from .tasks import TaskStore, TaskScheduler, TaskSpec, TaskError
+from .power import desktop_power_guard
 
 
 class TokenRequest(BaseModel):
@@ -26,6 +28,16 @@ class BookingRequest(BaseModel):
     code: str = Field(min_length=4,max_length=4)
 
 
+class PasswordRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: SecretStr = Field(min_length=1, max_length=32)
+    remember: bool = False
+
+
+class LoginCaptchaRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=10)
+
+
 class FavoriteRequest(BaseModel):
     favorite: Favorite
     enabled: bool
@@ -35,17 +47,21 @@ def create_app(service=None,config_store=None,task_store=None, desktop_token=Non
     service = service or SportMate(SessionStore(os.environ.get('SPORTMATE_SESSION_PATH')))
     config_store = config_store or ConfigStore()
     task_store = task_store or TaskStore()
-    scheduler = TaskScheduler(service,task_store)
+    scheduler = TaskScheduler(service,task_store, power=desktop_power_guard() if desktop_token else None)
 
     @asynccontextmanager
     async def lifespan(app):
+        if hasattr(service, 'start_maintenance'):
+            service.start_maintenance(lambda: config_store.read().preferences.auto_restore)
         scheduler.start()
         try:
             yield
         finally:
             scheduler.stop()
+            if hasattr(service, 'stop_maintenance'):
+                service.stop_maintenance()
 
-    app = FastAPI(title='XMU SportMate', version='1.2.0', docs_url=None, redoc_url=None, openapi_url=None,lifespan=lifespan)
+    app = FastAPI(title='XMU SportMate', version='1.3.0', docs_url=None, redoc_url=None, openapi_url=None,lifespan=lifespan)
 
     @app.middleware('http')
     async def local_guard(request: Request, call_next):
@@ -68,6 +84,14 @@ def create_app(service=None,config_store=None,task_store=None, desktop_token=Non
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['X-Frame-Options'] = 'DENY'
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        if request.url.path.startswith('/api/login/password'):
+            return JSONResponse({'detail': '请输入有效的账号、密码或验证码。'}, status_code=422)
+        # Preserve FastAPI's standard error format for other request types.
+        from fastapi.exception_handlers import request_validation_exception_handler
+        return await request_validation_exception_handler(request, error)
 
     @app.exception_handler(SessionExpired)
     def expired(request, error):
@@ -113,7 +137,7 @@ def create_app(service=None,config_store=None,task_store=None, desktop_token=Non
 
     @app.get('/api/tasks')
     def tasks():
-        return {'records':task_store.list()}
+        return {'records':task_store.list(), 'power':scheduler.power.snapshot()}
 
     @app.post('/api/tasks/create')
     def create_task(request: TaskSpec):
@@ -147,6 +171,33 @@ def create_app(service=None,config_store=None,task_store=None, desktop_token=Non
             image = service.qr
             mime = 'image/png' if image.startswith(b'\x89PNG') else 'image/jpeg' if image.startswith(b'\xff\xd8') else 'image/gif'
             return Response(image, media_type=mime)
+
+    @app.post('/api/login/password/start')
+    def password_login(request: PasswordRequest):
+        if not request.username.strip():
+            return JSONResponse({'detail': '请输入有效的学校账号。'}, status_code=422)
+        return service.start_password(request.username.strip(), request.password.get_secret_value(), request.remember)
+
+    @app.post('/api/login/password/confirm')
+    def confirm_password(request: LoginCaptchaRequest):
+        return service.confirm_password(request.code.strip())
+
+    @app.get('/api/login/password/captcha')
+    def password_captcha():
+        with service.lock:
+            if service.password_captcha is None:
+                return Response(status_code=404)
+            image = service.password_captcha
+            mime = 'image/png' if image.startswith(b'\x89PNG') else 'image/jpeg' if image.startswith(b'\xff\xd8') else 'image/gif'
+            return Response(image, media_type=mime)
+
+    @app.post('/api/login/password/forget')
+    def forget_password():
+        return service.forget_password()
+
+    @app.post('/api/login/cancel')
+    def cancel_login():
+        return service.cancel_login()
 
     @app.post('/api/login/restore')
     def restore():

@@ -15,7 +15,7 @@ def test_desktop_token_and_idle_shutdown(tmp_path):
         assert client.get('/api/desktop/health').status_code == 403
         assert client.get('/api/config').status_code == 403
         headers = {'X-SportMate-Desktop': token, 'X-SportMate': 'local'}
-        assert client.get('/api/desktop/health', headers=headers).json()['version'] == '1.2.0'
+        assert client.get('/api/desktop/health', headers=headers).json()['version'] == '1.3.0'
         app.state.scheduler.execution_lock.acquire()
         try:
             assert client.post('/api/desktop/shutdown', headers=headers).status_code == 409

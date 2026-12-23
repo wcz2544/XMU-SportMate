@@ -37,7 +37,7 @@ try {
   }, { route, method });
   assert.equal((await fetch(base + "/api/state")).status, 403);
   assert.equal((await fetch(base + "/")).status, 403);
-  assert.deepEqual((await call("desktop/health")).data, { ready: true, version: "1.2.0" });
+  assert.deepEqual((await call("desktop/health")).data, { ready: true, version: "1.3.0" });
   report.localTokenProtected = true;
 
   if (live) {
@@ -96,13 +96,22 @@ try {
       "import sys,datetime",
       "from backend.tasks import TaskStore,TaskSpec,BEIJING",
       "now=datetime.datetime.now(BEIJING)",
-      "spec=TaskSpec(stadium_id='1',venue_id='2',category_id='3',run_at=now+datetime.timedelta(seconds=3),target_date=now.date()+datetime.timedelta(days=1),preferred=['09:00-10:00'],confirmed=True)",
+      "spec=TaskSpec(stadium_id='1',venue_id='2',category_id='3',run_at=now+datetime.timedelta(seconds=12),target_date=now.date()+datetime.timedelta(days=1),preferred=['09:00-10:00'],confirmed=True)",
       "scope=dict(stadium_id='1',venue_id='2',category_id='3',stadium_name='离线测试场馆',project_name='测试项目',campus='翔安')",
       "TaskStore(sys.argv[1]).create(spec,scope,'offline-fixture')",
     ].join("\n"), resolve(data,"tasks.sqlite3")], { cwd: project, encoding: "utf8" });
     assert.equal(py.status, 0, py.stderr);
     let records;
-    const deadline = Date.now() + 20000;
+    let power;
+    const guardDeadline = Date.now() + 8000;
+    do {
+      await page.waitForTimeout(250);
+      const response = await call("tasks");
+      power = response.data.power;
+    } while (!power?.active && Date.now() < guardDeadline);
+    assert.ok(power?.supported && power?.active && !power?.error, "native sleep assertion was not acquired");
+    report.powerAcquired = true;
+    const deadline = Date.now() + 25000;
     do {
       await page.waitForTimeout(700);
       records = (await call("tasks")).data.records;
@@ -112,6 +121,9 @@ try {
     assert.equal(await electronApp.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].isVisible()), false);
     report.backgroundTaskAndInbox = true;
     await page.waitForTimeout(5000);
+    power = (await call("tasks")).data.power;
+    assert.ok(power?.supported && !power?.active && !power?.error, "native sleep assertion was not released");
+    report.powerReleased = true;
     report.nativeNotice = await electronApp.evaluate(() => globalThis.sportmateNativeNotice);
     if (report.nativeNotice.supported) assert.ok(report.nativeNotice.calls >= 1);
     if (process.platform === "darwin") {

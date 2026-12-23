@@ -25,12 +25,27 @@ import {
   X,
 } from "lucide-react";
 import TaskCenter, { useInbox } from "./TaskCenter";
+import {
+  useAnimatedNumber,
+  useSlidingNavIndicator,
+  useSpotlightAndTilt,
+} from "./motion";
+
+const PAGE_ORDER: Page[] = ["venues", "tasks", "orders", "settings"];
+
+function KpiNumber({ value }: { value: number | null }) {
+  const animated = useAnimatedNumber(value);
+  return <>{animated === null ? "—" : animated}</>;
+}
 
 type Session = {
   status: string;
   message: string;
   qr_ready: boolean;
   saved_session: boolean;
+  saved_password?: boolean;
+  password_captcha_ready?: boolean;
+  generation?: number;
   checked_at?: string;
 };
 type Category = { category_id: string; name: string };
@@ -115,12 +130,12 @@ type Page = "venues" | "tasks" | "orders" | "settings";
 const DEFAULT: Config = {
   schema_version: 1,
   preferences: {
-    theme: "light",
+    theme: "dark",
     default_campus: "",
     default_category: "",
     date_filter: "all",
     available_only: false,
-    auto_restore: false,
+    auto_restore: true,
   },
   favorites: [],
 };
@@ -226,6 +241,10 @@ function Modal({
 
 export default function App() {
   const [page, setPage] = useState<Page>("venues");
+  const [wipeDir, setWipeDir] = useState<"wipe-fwd" | "wipe-back">("wipe-fwd");
+  const navRef = useRef<HTMLElement | null>(null);
+  const navSlide = useSlidingNavIndicator(navRef, page);
+  useSpotlightAndTilt();
   const taskInbox = useInbox(api);
   const [session, setSession] = useState<Session>({
     status: "signed_out",
@@ -262,14 +281,18 @@ export default function App() {
     [details, setDetails] = useState<OrderDetails | null>(null),
     [cancelDetail, setCancelDetail] = useState<Detail | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const autoRestoreAttempted = useRef(false),
-    loading = useRef(false);
+  const loading = useRef(false);
+  const [loginAccount, setLoginAccount] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [rememberPassword, setRememberPassword] = useState(false);
+  const [loginCaptcha, setLoginCaptcha] = useState("");
   const connected = session.status === "connected";
   const authenticating = [
     "initializing",
     "waiting",
     "scanned",
     "verifying",
+    "password_challenge",
   ].includes(session.status);
 
   async function run(label: string, action: () => Promise<void>) {
@@ -347,16 +370,6 @@ export default function App() {
     if (!configReady) return;
     if (connected) {
       void run("加载场馆目录", () => loadDirectory(config.preferences));
-    } else if (
-      config.preferences.auto_restore &&
-      session.saved_session &&
-      session.status === "signed_out" &&
-      !autoRestoreAttempted.current
-    ) {
-      autoRestoreAttempted.current = true;
-      void run("恢复登录", async () =>
-        setSession(await api<Session>("login/restore", {})),
-      );
     } else if (!authenticating) {
       clearVenue();
       setStadiums([]);
@@ -367,7 +380,7 @@ export default function App() {
       setSelectedOrder(null);
       setChallenge(null);
     }
-  }, [connected, configReady, session.status, session.saved_session]);
+  }, [connected, configReady, session.status, session.saved_session, session.generation]);
 
   function clearVenue() {
     setStadium(null);
@@ -515,8 +528,26 @@ export default function App() {
       setSession(await api<Session>("login/start", {})),
     );
   }
+  async function passwordLogin() {
+    if (!loginAccount.trim() || !loginPassword) return;
+    const password = loginPassword;
+    setLoginPassword("");
+    setLoginCaptcha("");
+    await run("账号密码登录", async () => {
+      setSession(await api<Session>("login/password/start", {
+        username: loginAccount.trim(), password, remember: rememberPassword,
+      }));
+    });
+  }
+  async function confirmLoginCaptcha() {
+    if (!loginCaptcha.trim()) return;
+    const code = loginCaptcha.trim();
+    setLoginCaptcha("");
+    await run("校验登录验证码", async () =>
+      setSession(await api<Session>("login/password/confirm", { code })),
+    );
+  }
   async function restore() {
-    autoRestoreAttempted.current = true;
     await run("恢复会话", async () => {
       const result = await api<Session>("login/restore", {});
       setSession(result);
@@ -577,6 +608,11 @@ export default function App() {
   }
   function navigate(target: Page) {
     if (busy || challenge) return;
+    const fromIdx = PAGE_ORDER.indexOf(page);
+    const toIdx = PAGE_ORDER.indexOf(target);
+    if (target !== page) {
+      setWipeDir(toIdx >= fromIdx ? "wipe-fwd" : "wipe-back");
+    }
     setPage(target);
     window.scrollTo(0, 0);
     setError("");
@@ -658,7 +694,17 @@ export default function App() {
   }[page];
 
   return (
-    <div className="app-shell">
+    <>
+      <div className="bg-stage" aria-hidden="true">
+        <div className="bg-image" />
+        <div className="bg-grain" />
+        <div className="bg-scrim" />
+        <div className="aura-bg">
+          <div className="aura-blob b1" />
+          <div className="aura-blob b2" />
+        </div>
+      </div>
+      <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">
@@ -669,7 +715,15 @@ export default function App() {
             <span>厦大运动助手</span>
           </div>
         </div>
-        <nav aria-label="主导航">
+        <nav aria-label="主导航" ref={navRef}>
+          <div
+            className={`nav-slide-indicator ${navSlide.ready ? "ready" : ""}`}
+            aria-hidden="true"
+            style={{
+              transform: `translate3d(0, ${navSlide.top}px, 0)`,
+              height: `${navSlide.height}px`,
+            }}
+          />
           {(
             [
               { key: "venues", label: "场馆预约", icon: LayoutGrid },
@@ -793,6 +847,44 @@ export default function App() {
                 <ShieldCheck size={24} />
               </div>
               <div className="login-body">
+                {!authenticating && (
+                  <form className="password-login" onSubmit={(event) => {
+                    event.preventDefault();
+                    void passwordLogin();
+                  }}>
+                    <label>学校账号
+                      <input aria-label="学校账号" autoComplete="username" maxLength={100}
+                        placeholder="学号或工号" value={loginAccount}
+                        onChange={(event) => setLoginAccount(event.target.value)} required />
+                    </label>
+                    <label>密码
+                      <input aria-label="学校密码" type="password" autoComplete="current-password" maxLength={32}
+                        value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} required />
+                    </label>
+                    <label className="check-label">
+                      <input type="checkbox" checked={rememberPassword}
+                        onChange={(event) => setRememberPassword(event.target.checked)} />
+                      加密保存密码，用于自动重新登录
+                    </label>
+                    <button className="primary" type="submit" disabled={!!busy || !loginAccount.trim() || !loginPassword}>
+                      账号密码登录
+                    </button>
+                  </form>
+                )}
+                {session.password_captcha_ready && (
+                  <form className="password-login" onSubmit={(event) => {
+                    event.preventDefault();
+                    void confirmLoginCaptcha();
+                  }}>
+                    <label>学校登录验证码
+                      <img className="login-captcha" src={`/api/login/password/captcha?v=${session.generation ?? 0}`}
+                        alt="学校登录验证码" />
+                      <input aria-label="学校登录验证码" value={loginCaptcha}
+                        onChange={(event) => setLoginCaptcha(event.target.value)} maxLength={10} required />
+                    </label>
+                    <button className="primary" type="submit" disabled={!!busy || !loginCaptcha.trim()}>确认登录</button>
+                  </form>
+                )}
                 {session.qr_ready && (
                   <div className="qr-box">
                     <img
@@ -805,14 +897,13 @@ export default function App() {
                 <div className="actions">
                   {!authenticating && (
                     <button
-                      className="primary"
                       disabled={!!busy}
                       onClick={login}
                     >
                       获取登录二维码
                     </button>
                   )}
-                  {session.saved_session && !authenticating && (
+                  {(session.saved_session || session.saved_password) && !authenticating && (
                     <button disabled={!!busy} onClick={restore}>
                       恢复已保存会话
                     </button>
@@ -822,7 +913,7 @@ export default function App() {
                       disabled={!!busy}
                       onClick={() =>
                         run("取消认证", async () =>
-                          setSession(await api<Session>("logout", {})),
+                          setSession(await api<Session>("login/cancel", {})),
                         )
                       }
                     >
@@ -833,6 +924,7 @@ export default function App() {
               </div>
             </section>
           )}
+          <div key={page} className={`page-stage ${wipeDir}`}>
           {page === "venues" && (
             <>
               <div className="overview-grid">
@@ -841,7 +933,9 @@ export default function App() {
                     <span>校区</span>
                     <MapPin size={18} />
                   </div>
-                  <strong>{connected ? campusOptions.length : "—"}</strong>
+                  <strong>
+                    <KpiNumber value={connected ? campusOptions.length : null} />
+                  </strong>
                   <small>{campusOptions.join(" · ") || "登录后获取"}</small>
                 </section>
                 <section className="metric">
@@ -849,7 +943,9 @@ export default function App() {
                     <span>运动类型</span>
                     <Dumbbell size={18} />
                   </div>
-                  <strong>{connected ? categories.length : "—"}</strong>
+                  <strong>
+                    <KpiNumber value={connected ? categories.length : null} />
+                  </strong>
                   <small>学校官方分类</small>
                 </section>
                 <section className="metric">
@@ -857,7 +953,9 @@ export default function App() {
                     <span>场馆</span>
                     <LayoutGrid size={18} />
                   </div>
-                  <strong>{connected ? allStadiums.length : "—"}</strong>
+                  <strong>
+                    <KpiNumber value={connected ? allStadiums.length : null} />
+                  </strong>
                   <small>当前账号可见</small>
                 </section>
                 <section className="metric">
@@ -866,9 +964,13 @@ export default function App() {
                     <Clock size={18} />
                   </div>
                   <strong>
-                    {inventory
-                      ? inventory.slots.filter((s) => s.remaining > 0).length
-                      : "—"}
+                    <KpiNumber
+                      value={
+                        inventory
+                          ? inventory.slots.filter((s) => s.remaining > 0).length
+                          : null
+                      }
+                    />
                   </strong>
                   <small>
                     {venue
@@ -1509,12 +1611,12 @@ export default function App() {
                 </div>
                 <div className="setting-row">
                   <div>
-                    <strong>启动时恢复会话</strong>
-                    <small>核对本地加密保存的登录状态</small>
+                    <strong>自动恢复和续期会话</strong>
+                    <small>启动时恢复会话，过期后使用已加密保存的密码重新认证</small>
                   </div>
                   <label className="switch">
                     <input
-                      aria-label="启动时恢复会话"
+                      aria-label="自动恢复和续期会话"
                       type="checkbox"
                       checked={draft.auto_restore}
                       onChange={(e) => edit("auto_restore", e.target.checked)}
@@ -1555,7 +1657,16 @@ export default function App() {
                       ? `最近验证 ${new Date(session.checked_at).toLocaleString("zh-CN")}`
                       : "使用学校统一身份认证"}
                   </p>
-                  {connected ? (
+                  {session.saved_password && (
+                    <div className="actions">
+                      <span className="muted">已加密保存学校密码</span>
+                      <button disabled={!!busy} onClick={() =>
+                        run("清除保存的密码", async () => setSession(await api<Session>("login/password/forget", {})))}>
+                        忘记密码
+                      </button>
+                    </div>
+                  )}
+                  {connected || session.saved_session ? (
                     <button
                       disabled={!!busy}
                       onClick={() =>
@@ -1565,7 +1676,7 @@ export default function App() {
                       }
                     >
                       <LogOut size={16} />
-                      注销本地会话
+                      退出并清除凭据
                     </button>
                   ) : (
                     <button onClick={() => navigate("venues")}>
@@ -1610,6 +1721,7 @@ export default function App() {
               </div>
             </div>
           )}
+          </div>
           <footer>
             <span>厦大运动助手</span>
             <span>学校数据与操作以官方系统为准</span>
@@ -1685,6 +1797,7 @@ export default function App() {
           </div>
         </Modal>
       )}
-    </div>
+      </div>
+    </>
   );
 }

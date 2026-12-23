@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - codex/macos-support
+      - codex/v13-auth-power
   workflow_dispatch:
 
 permissions:
@@ -46,7 +47,8 @@ jobs:
           trap 'security default-keychain -d user -s "$original"; security delete-keychain "$keychain"' EXIT
           security unlock-keychain -p "$password" "$keychain"
           security default-keychain -d user -s "$keychain"
-          "$app/Contents/Resources/backend/SportMateBackend" --check-keychain
+          "$app/Contents/Resources/backend/SportMateBackend" --check-credentials
+          "$app/Contents/Resources/backend/SportMateBackend" --check-power
       - name: Run packaged desktop regression
         shell: bash
         env:
