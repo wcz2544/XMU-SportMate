@@ -33,7 +33,7 @@ npm --prefix "$project/frontend" run build
 )
 
 export MACOSX_DEPLOYMENT_TARGET=13.0
-"$python" -m PyInstaller --noconfirm --onedir --name SportMateBackend   --target-arch "$arch" --codesign-identity - --paths "$project"   --distpath "$build_dir/backend-dist" --workpath "$build_dir/pyinstaller-work" --specpath "$build_dir"   --add-data "$project/frontend/dist:frontend/dist"   --collect-data ddddocr --collect-binaries onnxruntime   --collect-submodules keyring.backends.macOS --copy-metadata keyring   --hidden-import uvicorn.logging --hidden-import uvicorn.loops.asyncio   --hidden-import uvicorn.protocols.http.h11_impl --hidden-import uvicorn.lifespan.on   "$project/desktop/backend_entry.py"
+"$python" -m PyInstaller --noconfirm --onedir --name SportMateBackend   --target-arch "$arch" --paths "$project"   --distpath "$build_dir/backend-dist" --workpath "$build_dir/pyinstaller-work" --specpath "$build_dir"   --add-data "$project/frontend/dist:frontend/dist"   --collect-data ddddocr --collect-binaries onnxruntime   --collect-submodules keyring.backends.macOS --copy-metadata keyring   --hidden-import uvicorn.logging --hidden-import uvicorn.loops.asyncio   --hidden-import uvicorn.protocols.http.h11_impl --hidden-import uvicorn.lifespan.on   "$project/desktop/backend_entry.py"
 "$build_dir/backend-dist/SportMateBackend/SportMateBackend" --check-ocr
 
 export SPORTMATE_BACKEND_DIST="$build_dir/backend-dist/SportMateBackend"
