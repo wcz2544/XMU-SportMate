@@ -37,8 +37,19 @@ try {
   }, { route, method });
   assert.equal((await fetch(base + "/api/state")).status, 403);
   assert.equal((await fetch(base + "/")).status, 403);
-  assert.deepEqual((await call("desktop/health")).data, { ready: true, version: "1.3.0" });
+  assert.deepEqual((await call("desktop/health")).data, { ready: true, version: "1.4.0" });
   report.localTokenProtected = true;
+
+  const taskData = (await call("tasks")).data;
+  assert.equal(taskData.monitoring_supported, process.platform === "darwin");
+  if (!live && taskData.monitoring_supported) {
+    await page.getByRole("button", { name: "定时任务", exact: true }).click();
+    await page.getByLabel("运行方式").selectOption("daily");
+    assert.equal(await page.getByLabel("每日开始时间（北京时间）").inputValue(), "07:02");
+    assert.equal(await page.getByLabel("每轮间隔（分钟）").inputValue(), "3");
+    assert.equal(await page.getByLabel("捡漏轮数").inputValue(), "10");
+    report.dailyMonitoringDefaults = true;
+  }
 
   if (live) {
     let state = (await call("state")).data;

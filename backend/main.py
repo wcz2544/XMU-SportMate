@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import secrets
+import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -61,7 +62,7 @@ def create_app(service=None,config_store=None,task_store=None, desktop_token=Non
             if hasattr(service, 'stop_maintenance'):
                 service.stop_maintenance()
 
-    app = FastAPI(title='XMU SportMate', version='1.3.0', docs_url=None, redoc_url=None, openapi_url=None,lifespan=lifespan)
+    app = FastAPI(title='XMU SportMate', version='1.4.0', docs_url=None, redoc_url=None, openapi_url=None,lifespan=lifespan)
 
     @app.middleware('http')
     async def local_guard(request: Request, call_next):
@@ -135,13 +136,25 @@ def create_app(service=None,config_store=None,task_store=None, desktop_token=Non
     def reset():
         return config_store.reset()
 
+    monitoring_supported = bool(desktop_token and sys.platform == 'darwin')
+
     @app.get('/api/tasks')
     def tasks():
-        return {'records':task_store.list(), 'power':scheduler.power.snapshot()}
+        return {'records':task_store.list(), 'power':scheduler.power.snapshot(),
+                'monitoring_supported':monitoring_supported, 'plans':task_store.plans() if monitoring_supported else []}
 
     @app.post('/api/tasks/create')
     def create_task(request: TaskSpec):
+        if (request.daily or request.monitor) and not monitoring_supported:
+            raise TaskError('每日预约与捡漏适用于 macOS 桌面版。')
         return scheduler.create(request)
+
+    @app.post('/api/tasks/plans/{plan_id}/cancel')
+    def cancel_daily_plan(plan_id: str):
+        if not monitoring_supported:
+            raise TaskError('每日预约适用于 macOS 桌面版。')
+        task_store.cancel_plan(plan_id)
+        return {'ok':True}
 
     @app.post('/api/tasks/{task_id}/cancel')
     def cancel_task(task_id: str):

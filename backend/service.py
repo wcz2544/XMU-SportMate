@@ -4,6 +4,8 @@ import sys
 import json
 import threading
 import time
+
+from requests import RequestException
 from datetime import datetime
 
 from .vendor.cas_client import CasQrLoginClient, AuthenticationUnavailable
@@ -16,6 +18,10 @@ from .credentials import SessionStore, PasswordStore
 
 
 class ServiceError(Exception):
+    pass
+
+
+class SchoolReadUnavailable(ServiceError):
     pass
 
 
@@ -86,7 +92,7 @@ class SportsProvider:
         if result.status == -1:
             raise SessionExpired('学校登录会话已失效，请重新扫码。')
         if result.status != 1 or str(result.venue_id) != venue_id:
-            raise ServiceError('学校未返回有效的场次数据，请稍后重试。')
+            raise SchoolReadUnavailable('学校未返回有效的场次数据，请稍后重试。')
         allowed = {str(value) for value in json.loads(selection['user_range'])}
         slots = []
         for group in result.time_slot_list:
@@ -349,7 +355,7 @@ class SportMate:
             pass
         self.status, self.message = 'expired', '学校登录会话已失效。'
 
-    def _recover_locked(self, use_password=True):
+    def _recover_locked(self, use_password=True, *, report_network_error=False):
         if self.status in self.AUTHENTICATING:
             raise ServiceError('登录认证尚未完成。')
         sid = self.store.load()
@@ -363,6 +369,11 @@ class SportMate:
                 return self.snapshot()
             except SessionExpired:
                 self._expire_session()
+            except RequestException:
+                self._transition(generation, 'error', '会话核对失败，请检查校园网后重试。')
+                if report_network_error:
+                    raise SchoolReadUnavailable(self.message) from None
+                return self.snapshot()
             except Exception:
                 self._transition(generation, 'error', '会话核对失败，请检查校园网后重试。')
                 return self.snapshot()
@@ -407,7 +418,7 @@ class SportMate:
                     self._expire_session()
             if self.status in self.AUTHENTICATING:
                 raise ServiceError('登录认证尚未完成。')
-            self._recover_locked(use_password=self.auto_restore_enabled())
+            self._recover_locked(use_password=self.auto_restore_enabled(),report_network_error=True)
             if self.provider is None:
                 raise SessionExpired(self.message)
 
@@ -526,4 +537,4 @@ class SportMate:
             except (ServiceError, BookingError):
                 raise
             except Exception:
-                raise ServiceError('学校接口暂不可用，请检查校园网或稍后刷新。') from None
+                raise SchoolReadUnavailable('学校接口暂不可用，请检查校园网或稍后刷新。') from None

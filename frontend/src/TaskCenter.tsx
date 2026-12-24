@@ -23,6 +23,7 @@ export type TaskVenue = {
 };
 type TaskResult = {
   message: string;
+  round?: number;
   strategy?: "preferred" | "backup";
   rank?: number;
   official_confirmed?: boolean;
@@ -35,14 +36,17 @@ type Task = {
     target_date: string;
     preferred: string[];
     backup: string[];
+    monitor?: { start_at: string | null; interval_minutes: number; rounds: number } | null;
   };
   scope: Omit<TaskVenue, "paid">;
   state: string;
+  next_at?: string | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
   result: TaskResult | null;
 };
+type DailyPlan = Pick<Task, "id" | "spec" | "scope">;
 type Notice = {
   id: number;
   task_id: string;
@@ -208,6 +212,17 @@ export default function TaskCenter({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState("");
+  const [monitoringSupported, setMonitoringSupported] = useState(false);
+  const [plans, setPlans] = useState<DailyPlan[]>([]);
+  const [daily, setDaily] = useState(true);
+  const [monitor, setMonitor] = useState(true);
+  const [dailyTime, setDailyTime] = useState("07:02");
+  const [entryOffset, setEntryOffset] = useState("0");
+  const [monitorStart, setMonitorStart] = useState("");
+  const [interval, setIntervalMinutes] = useState("3");
+  const [rounds, setRounds] = useState("10");
+  const dailyEnabled = monitoringSupported && daily;
+  const monitorEnabled = monitoringSupported && (daily || monitor);
   const [runAt, setRunAt] = useState(() => beijingNow(2)),
     [targetDate, setTargetDate] = useState(() => beijingDate(1));
   const [preferred, setPreferred] = useState(""),
@@ -226,8 +241,15 @@ export default function TaskCenter({
   const [power, setPower] = useState<{supported: boolean; active: boolean; error: boolean} | null>(null);
 
   async function refresh() {
-    const data = await api<{ records: Task[]; power?: {supported: boolean; active: boolean; error: boolean} }>("tasks");
+    const data = await api<{
+      records: Task[];
+      plans?: DailyPlan[];
+      monitoring_supported?: boolean;
+      power?: { supported: boolean; active: boolean; error: boolean };
+    }>("tasks");
     setTasks(data.records);
+    setPlans(data.plans ?? []);
+    setMonitoringSupported(data.monitoring_supported === true);
     setPower(data.power ?? null);
   }
   useEffect(() => {
@@ -277,12 +299,22 @@ export default function TaskCenter({
   async function create() {
     if (!venue || !confirmed) return;
     await run(async () => {
-      const result = await api<Task>("tasks/create", {
+      const now = beijingNow();
+      const nextDay = `${beijingDate()}T${dailyTime}` <= now ? 1 : 0;
+      const result = await api<Task | DailyPlan>("tasks/create", {
         stadium_id: venue.stadium_id,
         venue_id: venue.venue_id,
         category_id: venue.category_id,
-        run_at: `${runAt}:00+08:00`,
-        target_date: targetDate,
+        run_at: `${dailyEnabled ? `${beijingDate(nextDay)}T${dailyTime}` : runAt}:00+08:00`,
+        target_date: dailyEnabled ? beijingDate(nextDay + Number(entryOffset)) : targetDate,
+        ...(monitorEnabled ? {
+          daily: dailyEnabled,
+          monitor: {
+            start_at: monitorStart ? `${monitorStart}:00` : null,
+            interval_minutes: Number(interval),
+            rounds: Number(rounds),
+          },
+        } : {}),
         preferred: preferred
           .split("\n")
           .map((s) => s.trim())
@@ -294,7 +326,7 @@ export default function TaskCenter({
         confirmed: true,
       });
       setMessage(
-        `任务已保存，计划在 ${chineseTime(result.spec.run_at)} 执行。`,
+        `${dailyEnabled ? "每日计划已启用，首次" : "任务已保存，计划"}在 ${chineseTime(result.spec.run_at)} 执行。`,
       );
       setConfirmed(false);
       await refresh();
@@ -355,7 +387,7 @@ export default function TaskCenter({
           <div className="section-heading">
             <div>
               <h2>创建定时任务</h2>
-              <p>单次预约 · 首选与备选按填写顺序尝试</p>
+              <p>按填写顺序检查首选和备选，约到一笔即结束当次任务。</p>
             </div>
             <CalendarClock size={21} />
           </div>
@@ -376,7 +408,33 @@ export default function TaskCenter({
               <button onClick={onChoose}>选择场馆项目</button>
             </div>
           )}
-          <div className="task-fields">
+          {monitoringSupported && (
+            <label>
+              运行方式
+              <select aria-label="运行方式" value={daily ? "daily" : "once"} onChange={(e) => {
+                setDaily(e.target.value === "daily");
+                setConfirmed(false);
+              }}>
+                <option value="daily">每日自动预约</option>
+                <option value="once">仅执行一次</option>
+              </select>
+            </label>
+          )}
+          {dailyEnabled ? (
+            <div className="task-fields">
+              <label>
+                每日开始时间（北京时间）
+                <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} />
+              </label>
+              <label>
+                预约入场日期
+                <select value={entryOffset} onChange={(e) => setEntryOffset(e.target.value)}>
+                  <option value="0">执行当天</option>
+                  <option value="1">执行日的次日</option>
+                </select>
+              </label>
+            </div>
+          ) : <div className="task-fields">
             <label>
               任务执行时间（北京时间）
               <input
@@ -395,7 +453,30 @@ export default function TaskCenter({
                 onChange={(e) => setTargetDate(e.target.value)}
               />
             </label>
-          </div>
+          </div>}
+          {monitoringSupported && !dailyEnabled && (
+            <label className="checkbox task-confirm">
+              <input type="checkbox" checked={monitor} onChange={(e) => setMonitor(e.target.checked)} />
+              首次未约到后继续捡漏
+            </label>
+          )}
+          {monitorEnabled && (
+            <div className="task-fields">
+              <label>
+                捡漏开始时间（北京时间，选填）
+                <input type="time" value={monitorStart} onChange={(e) => setMonitorStart(e.target.value)} />
+                <small className="muted">留空时，首次预约后间隔一轮开始。</small>
+              </label>
+              <label>
+                每轮间隔（分钟）
+                <input type="number" min="1" max="60" value={interval} onChange={(e) => setIntervalMinutes(e.target.value)} />
+              </label>
+              <label>
+                捡漏轮数
+                <input type="number" min="1" max="60" value={rounds} onChange={(e) => setRounds(e.target.value)} />
+              </label>
+            </div>
+          )}
           {times.length > 0 && (
             <div className="task-hints">
               <label>
@@ -455,7 +536,7 @@ export default function TaskCenter({
               checked={confirmed}
               onChange={(e) => setConfirmed(e.target.checked)}
             />
-            确认授权任务到点执行单次免费预约
+            {dailyEnabled ? "授权每天自动预约，单日最多预约一笔免费场次" : "确认授权任务到点执行单次免费预约"}
           </label>
           <div className="actions">
             <button
@@ -466,8 +547,11 @@ export default function TaskCenter({
                 !venue ||
                 venue.paid ||
                 !preferred.trim() ||
-                !runAt ||
-                !targetDate ||
+                (dailyEnabled ? !dailyTime : !runAt || !targetDate) ||
+                (monitorEnabled && (
+                  !Number.isInteger(Number(interval)) || Number(interval) < 1 || Number(interval) > 60 ||
+                  !Number.isInteger(Number(rounds)) || Number(rounds) < 1 || Number(rounds) > 60
+                )) ||
                 !confirmed
               }
               onClick={create}
@@ -494,7 +578,36 @@ export default function TaskCenter({
               <RefreshCw size={17} />
             </button>
           </div>
-          {!tasks.length && (
+          {plans.map((plan) => (
+            <article className="task-card" key={plan.id}>
+              <div className="task-card-heading">
+                <div>
+                  <strong>{plan.scope.stadium_name}</strong>
+                  <small>{plan.scope.project_name} · {plan.scope.campus}</small>
+                </div>
+                <span className="state-badge">每日计划</span>
+              </div>
+              <p>下次启动 {chineseTime(plan.spec.run_at)} · 入场 {plan.spec.target_date}</p>
+              <p>首选 {plan.spec.preferred.join("、")} · 备选 {plan.spec.backup.join("、") || "未设置"}</p>
+              {plan.spec.monitor && (
+                <small>
+                  {plan.spec.monitor.start_at ? `捡漏 ${plan.spec.monitor.start_at.slice(0, 5)} 开始 · ` : ""}
+                  每 {plan.spec.monitor.interval_minutes} 分钟一次 · {plan.spec.monitor.rounds} 轮
+                </small>
+              )}
+              <div className="actions">
+                <button className="small" disabled={busy} onClick={() => run(async () => {
+                  await api(`tasks/plans/${plan.id}/cancel`, {});
+                  setMessage("已停止每日计划。");
+                  await refresh();
+                  await onRefreshInbox();
+                })}>
+                  停止每日计划
+                </button>
+              </div>
+            </article>
+          ))}
+          {!tasks.length && !plans.length && (
             <div className="empty">
               <CalendarClock size={32} />
               <strong>暂无预约任务</strong>
@@ -514,7 +627,7 @@ export default function TaskCenter({
                   className={`state-badge ${task.state === "success" ? "positive" : ""}`}
                 >
                   <span className="dot" />
-                  {states[task.state] || task.state}
+                  {task.state === "queued" && task.result?.round ? "等待捡漏" : states[task.state] || task.state}
                 </span>
               </div>
               <dl className="task-dates">
@@ -546,7 +659,7 @@ export default function TaskCenter({
                   <strong>
                     {task.result.strategy
                       ? `${task.result.strategy === "preferred" ? "首选" : "备选"} ${task.result.rank} 命中`
-                      : states[task.state]}
+                      : task.state === "queued" && task.result.round ? `第 ${task.result.round} 轮 · ${task.next_at ? chineseTime(task.next_at) : ""}` : states[task.state]}
                   </strong>
                   <span>{task.result.message}</span>
                   {task.result.slot && (

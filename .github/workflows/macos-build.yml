@@ -5,6 +5,7 @@ on:
     branches:
       - codex/macos-support
       - codex/v13-auth-power
+      - codex/macos-daily-monitor
   workflow_dispatch:
 
 permissions:
@@ -74,3 +75,39 @@ jobs:
             ${{ runner.temp }}/sportmate-evidence/*.png
           if-no-files-found: error
           retention-days: 7
+
+  publish:
+    name: Publish macOS release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/macos-daily-monitor'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: macos-release
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: XMU-SportMate-macOS-*
+          path: macos-packages
+      - name: Publish verified macOS images
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./desktop/package.json").version')"
+          tag="macos-v$version"
+          assets=()
+          for arch in arm64 x64; do
+            directory="$(find macos-packages -name "SHA256SUMS-macOS-$arch.txt" -exec dirname {} \;)"
+            (cd "$directory" && sha256sum -c "SHA256SUMS-macOS-$arch.txt")
+            assets+=("$directory/XMU-SportMate-macOS-$arch.dmg" "$directory/SHA256SUMS-macOS-$arch.txt")
+          done
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag is already published."
+          else
+            gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "XMU SportMate $version for macOS" --latest=false \
+              --notes 'macOS 每日定时预约与限轮捡漏。Apple Silicon 请选择 arm64，Intel 请选择 x64。DMG 为临时签名构建。'
+          fi

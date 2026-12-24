@@ -1,6 +1,6 @@
-"""Durable single-run reservation tasks and local result notifications."""
+"""Durable reservation tasks, daily plans, and local result notifications."""
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time as wall_time, timedelta, timezone
 import json
 import logging
 import os
@@ -16,8 +16,10 @@ import time
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from requests import RequestException
 
-from .booking import BookingError, BookingOutcomeUnknown, SlotUnavailable, digest
+from .booking import BookingError, BookingOutcomeUnknown, BookingRejected, SlotUnavailable, digest
+from .service import SchoolReadUnavailable
 
 
 BEIJING=timezone(timedelta(hours=8))
@@ -30,6 +32,13 @@ class TaskError(Exception):
     pass
 
 
+class MonitorSpec(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    start_at:wall_time | None=None
+    interval_minutes:int=Field(default=3,ge=1,le=60)
+    rounds:int=Field(default=10,ge=1,le=60)
+
+
 class TaskSpec(BaseModel):
     model_config=ConfigDict(extra='forbid')
     stadium_id:str=Field(pattern=r'^\d{1,12}$')
@@ -40,12 +49,20 @@ class TaskSpec(BaseModel):
     preferred:list[str]=Field(min_length=1,max_length=8)
     backup:list[str]=Field(default_factory=list,max_length=8)
     confirmed:Literal[True]
+    monitor:MonitorSpec | None=None
+    daily:bool=False
 
     @model_validator(mode='after')
     def validate_strategy(self):
         if self.run_at.tzinfo is None:
             raise ValueError('执行时间必须包含时区')
         self.run_at=self.run_at.astimezone(BEIJING)
+        if self.daily and (not self.monitor or not 0 <= (self.target_date-self.run_at.date()).days <= 7):
+            raise ValueError('每日计划需要开启捡漏，且入场日期应为执行日后的 0 至 7 天')
+        if self.monitor and self.monitor.start_at is not None:
+            start=datetime.combine(self.run_at.date(),self.monitor.start_at,BEIJING)
+            if self.monitor.start_at.tzinfo or start <= self.run_at:
+                raise ValueError('捡漏开始时间应晚于首次执行，且处于同一天')
         slots=self.preferred+self.backup
         if len(set(slots))!=len(slots):
             raise ValueError('首选与备选时段不能重复')
@@ -55,7 +72,28 @@ class TaskSpec(BaseModel):
             start,end=(datetime.strptime(value,'%H:%M').time() for value in slot.split('-'))
             if end<=start or datetime.combine(self.target_date,start,BEIJING)<=self.run_at:
                 raise ValueError('执行时间应早于预约场次，且结束时间应晚于开始时间')
+        if self.monitor and self.first_retry() >= max(map(self.slot_start,slots)):
+            raise ValueError('捡漏开始时间应早于至少一个预约场次')
         return self
+
+    def slot_start(self, slot):
+        return datetime.combine(self.target_date,wall_time.fromisoformat(slot.split('-')[0]),BEIJING).timestamp()
+
+    def first_retry(self):
+        if self.monitor.start_at is not None:
+            return datetime.combine(self.run_at.date(),self.monitor.start_at,BEIJING).timestamp()
+        return self.run_at.timestamp()+self.monitor.interval_minutes*60
+
+    def deadline(self):
+        if not self.monitor:
+            return self.run_at.timestamp()+GRACE_SECONDS
+        latest_poll=self.first_retry()+(self.monitor.rounds-1)*self.monitor.interval_minutes*60
+        midnight=datetime.combine(self.run_at.date()+timedelta(days=1),wall_time.min,BEIJING).timestamp()
+        return min(latest_poll+GRACE_SECONDS,midnight,max(map(self.slot_start,self.preferred+self.backup)))
+
+    def shifted(self, days):
+        delta=timedelta(days=days)
+        return self.model_copy(update={'run_at':self.run_at+delta,'target_date':self.target_date+delta})
 
 
 def clock_text(value):
@@ -79,7 +117,10 @@ class TaskStore:
                 started_at REAL,finished_at REAL,result TEXT);
                 CREATE TABLE IF NOT EXISTS notifications(
                 id INTEGER PRIMARY KEY AUTOINCREMENT,task_id TEXT UNIQUE NOT NULL,
-                created_at REAL NOT NULL,state TEXT NOT NULL,title TEXT NOT NULL,message TEXT NOT NULL,read INTEGER NOT NULL DEFAULT 0);''')
+                created_at REAL NOT NULL,state TEXT NOT NULL,title TEXT NOT NULL,message TEXT NOT NULL,read INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS daily_plans(
+                    id TEXT PRIMARY KEY,spec TEXT NOT NULL,scope TEXT NOT NULL,account_hash TEXT NOT NULL,
+                    next_at REAL NOT NULL,created_at REAL NOT NULL);''')
             yield db
         finally:
             db.close()
@@ -91,6 +132,15 @@ class TaskStore:
         task_id=secrets.token_urlsafe(16)
         with self.connect() as db,db:
             db.execute('BEGIN IMMEDIATE')
+            if spec.daily:
+                plans=db.execute('SELECT spec FROM daily_plans WHERE account_hash=?',(account,)).fetchall()
+                for row in plans:
+                    other=TaskSpec.model_validate_json(row['spec'])
+                    if (other.stadium_id,other.venue_id)==(spec.stadium_id,spec.venue_id):
+                        raise TaskError('该项目已有每日计划，请先停止原计划。')
+                db.execute('INSERT INTO daily_plans VALUES (?,?,?,?,?,?)',
+                           (task_id,spec.model_dump_json(),json.dumps(scope,ensure_ascii=False),account,spec.run_at.timestamp(),now))
+                return self._public_plan(db.execute('SELECT * FROM daily_plans WHERE id=?',(task_id,)).fetchone())
             pending=db.execute("SELECT spec FROM tasks WHERE account_hash=? AND state IN ('queued','running')",(account,)).fetchall()
             for row in pending:
                 other=TaskSpec.model_validate_json(row['spec'])
@@ -100,12 +150,49 @@ class TaskStore:
                        (task_id,spec.model_dump_json(),json.dumps(scope,ensure_ascii=False),account,spec.run_at.timestamp(),now,'queued'))
         return self.get(task_id)
 
+    def _public_plan(self,row):
+        return dict(id=row['id'],spec=json.loads(row['spec']),scope=json.loads(row['scope']),
+                    created_at=clock_text(row['created_at']))
+
+    def plans(self):
+        with self.connect() as db:
+            return [self._public_plan(row) for row in db.execute('SELECT * FROM daily_plans ORDER BY created_at DESC')]
+
+    def cancel_plan(self,plan_id,now=None):
+        now=time.time() if now is None else now
+        with self.connect() as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('DELETE FROM daily_plans WHERE id=?',(plan_id,)).rowcount!=1:
+                raise TaskError('每日计划不存在。')
+            for row in db.execute('SELECT * FROM tasks WHERE state=? AND substr(id,1,?)=?',
+                                  ('queued',len(plan_id)+1,plan_id+':')).fetchall():
+                self._finish(db,row,'cancelled',{'message':'每日计划已停止。'},now)
+
+    def _schedule_daily(self,db,now):
+        today=datetime.fromtimestamp(now,BEIJING).date()
+        for row in db.execute('SELECT * FROM daily_plans WHERE next_at<=?',(now,)).fetchall():
+            spec=TaskSpec.model_validate_json(row['spec'])
+            spec=spec.shifted((today-spec.run_at.date()).days)
+            run_at=spec.run_at.timestamp()
+            if run_at<=now<spec.deadline():
+                active=db.execute("""SELECT 1 FROM tasks WHERE account_hash=?
+                    AND state IN ('queued','running','success','unconfirmed','unknown')
+                    AND json_extract(spec,'$.stadium_id')=? AND json_extract(spec,'$.venue_id')=?
+                    AND substr(json_extract(spec,'$.target_date'),1,10)=? LIMIT 1""",
+                    (row['account_hash'],spec.stadium_id,spec.venue_id,spec.target_date.isoformat())).fetchone()
+                if not active:
+                    db.execute('INSERT INTO tasks(id,spec,scope,account_hash,run_at,created_at,state) VALUES (?,?,?,?,?,?,?)',
+                               (f"{row['id']}:{today}",spec.model_dump_json(),row['scope'],row['account_hash'],run_at,now,'queued'))
+            next_spec=spec.shifted(1) if run_at<=now else spec
+            db.execute('UPDATE daily_plans SET spec=?,next_at=? WHERE id=?',
+                       (next_spec.model_dump_json(),next_spec.run_at.timestamp(),row['id']))
+
     def pending_count(self):
         with self.connect() as db:
-            return db.execute("SELECT COUNT(*) FROM tasks WHERE state IN ('queued','running')").fetchone()[0]
+            return db.execute("SELECT COUNT(*) FROM tasks WHERE state IN ('queued','running')").fetchone()[0]+db.execute("SELECT COUNT(*) FROM daily_plans").fetchone()[0]
 
     def _public(self,row):
-        return dict(id=row['id'],spec=json.loads(row['spec']),scope=json.loads(row['scope']),state=row['state'],
+        return dict(id=row['id'],spec=json.loads(row['spec']),scope=json.loads(row['scope']),state=row['state'],next_at=clock_text(row['run_at']),
                     created_at=clock_text(row['created_at']),started_at=clock_text(row['started_at']),finished_at=clock_text(row['finished_at']),
                     result=json.loads(row['result']) if row['result'] else None)
 
@@ -141,15 +228,28 @@ class TaskStore:
                 self._finish(db,row,'unknown',{'message':'执行中断，先核对官方订单。任务不会自动重复提交。'},now)
             if db.execute("SELECT 1 FROM tasks WHERE state='running' LIMIT 1").fetchone():
                 return None
+            self._schedule_daily(db,now)
             row=db.execute("SELECT * FROM tasks WHERE state='queued' AND run_at<=? ORDER BY run_at,created_at LIMIT 1",(now,)).fetchone()
             if not row:
                 return None
-            if now-row['run_at']>GRACE_SECONDS:
+            spec=TaskSpec.model_validate_json(row['spec'])
+            if now>spec.deadline() or (spec.monitor and now>=max(map(spec.slot_start,spec.preferred+spec.backup))):
                 self._finish(db,row,'missed',{'message':'后台超过允许的执行时间，任务已结束。'},now)
                 return None
             db.execute("UPDATE tasks SET state='running',started_at=? WHERE id=? AND state='queued'",(now,row['id']))
             public=self._public(row)
-            return dict(**public,account_hash=row['account_hash'],run_timestamp=row['run_at'])
+            return dict(**public,account_hash=row['account_hash'])
+
+    def defer(self,task_id,due,round_number,message):
+        with self.connect() as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            plan_id,separator,_=task_id.partition(':')
+            if separator and not db.execute('SELECT 1 FROM daily_plans WHERE id=?',(plan_id,)).fetchone():
+                row=db.execute("SELECT * FROM tasks WHERE id=? AND state='running'",(task_id,)).fetchone()
+                self._finish(db,row,'cancelled',{'message':'每日计划已停止。'},time.time())
+                return
+            db.execute("UPDATE tasks SET run_at=?,result=?,state='queued' WHERE id=? AND state='running'",
+                       (due,json.dumps({'round':round_number,'message':message},ensure_ascii=False),task_id))
 
     def finish(self,task_id,state,result,now=None):
         now=time.time() if now is None else now
@@ -183,10 +283,12 @@ class TaskStore:
         return self.notices()
 
 
-def ordered_candidates(slots,spec):
+def ordered_candidates(slots,spec,now=None):
     # A preference is a time range, with a deterministic free court within that time.
     for tier,times in (('preferred',spec.preferred),('backup',spec.backup)):
         for rank,slot_time in enumerate(times,1):
+            if now is not None and spec.slot_start(slot_time)<=now:
+                continue
             choices=[row for row in slots if row['date']==spec.target_date.isoformat() and row['time']==slot_time
                      and row['price']==0 and row['remaining']>0 and row['status']=='available']
             if choices:
@@ -268,13 +370,26 @@ class TaskScheduler:
             state,result=self.execute(task)
         except Exception:
             state,result='unknown',{'message':'任务执行出现异常，请核对官方订单。未自动重复提交。'}
+        spec=TaskSpec.model_validate(task['spec'])
+        if spec.monitor and state in ('no_match','retry'):
+            previous_round=(task['result'] or {}).get('round',0)
+            interval=spec.monitor.interval_minutes*60
+            first_retry=spec.first_retry()
+            elapsed_round=int((max(now,time.time())-first_retry)//interval)+1
+            next_round=max(previous_round+1,elapsed_round+1)
+            next_due=first_retry+(next_round-1)*interval
+            if next_round<=spec.monitor.rounds and next_due<spec.deadline():
+                self.store.defer(task['id'],next_due,next_round,result['message'])
+                return self.store.get(task['id'])
+            state='no_match' if state=='no_match' else 'failed'
+            result={'message':f"捡漏已结束。{result['message']}"}
         self.store.finish(task['id'],state,result)
         return self.store.get(task['id'])
 
     def execute(self,task):
         spec=TaskSpec.model_validate(task['spec'])
         with self.service.lock:
-            if time.time()-task['run_timestamp']>GRACE_SECONDS:
+            if time.time()>spec.deadline():
                 return 'missed',{'message':'等待其他操作时超过执行窗口。'}
             provider=self.service.provider
             if provider is not None:
@@ -284,6 +399,8 @@ class TaskScheduler:
             if hasattr(self.service, 'ensure_session'):
                 try:
                     self.service.ensure_session()
+                except (RequestException,SchoolReadUnavailable):
+                    return ('retry' if spec.monitor else 'failed'),{'message':'暂时无法连接学校，请检查网络。'}
                 except Exception:
                     return 'failed',{'message':'无法恢复学校登录，请重新认证。'}
                 provider=self.service.provider
@@ -316,27 +433,38 @@ class TaskScheduler:
                     return 'failed',{'message':'预约准备期间登录会话发生变化，请重新创建任务。'}
                 if inventory['can_choose'] is False or inventory['minimum_people']>1:
                     return 'failed',{'message':'学校未确认单人预约资格。'}
+            except (RequestException,SchoolReadUnavailable):
+                return ('retry' if spec.monitor else 'failed'),{'message':'学校场馆查询暂不可用。'}
             except Exception:
                 return 'failed',{'message':'学校会话或场馆查询失败，本次任务未提交预约。'}
-            for tier,rank,slot in ordered_candidates(inventory['slots'],spec):
-                if time.time()-task['run_timestamp']>GRACE_SECONDS:
+            for tier,rank,slot in ordered_candidates(inventory['slots'],spec,time.time() if spec.monitor else None):
+                if time.time()>spec.deadline():
                     return 'missed',{'message':'场次检查超出执行窗口，未提交预约。'}
                 try:
                     challenge=provider.prepare_booking(slot['slot_token'])
                 except SlotUnavailable:
                     continue
+                except (RequestException,SchoolReadUnavailable):
+                    return ('retry' if spec.monitor else 'failed'),{'message':'预约准备时学校接口暂不可用。'}
                 except Exception:
                     return 'failed',{'message':'学校预约预校验未通过，本次任务未提交预约。'}
                 code=challenge.get('suggestion','')
                 if not re.fullmatch(r'[A-Za-z0-9]{4}',code):
                     provider.bookings.challenge=None
-                    return 'failed',{'message':'验证码识别失败，本次任务未提交预约。'}
+                    return ('retry' if spec.monitor else 'failed'),{'message':'验证码识别失败，本轮未提交预约。'}
+                if spec.monitor and (time.time()>spec.deadline() or time.time()>=spec.slot_start(slot['time'])):
+                    provider.bookings.challenge=None
+                    continue
                 # Only a single final submission is attempted. Any rejection or
                 # uncertain outcome stops the task rather than moving to another slot.
                 try:
                     result=provider.submit_booking(challenge['challenge'],code)
                 except BookingOutcomeUnknown as error:
                     return 'unknown',{'message':str(error),'strategy':tier,'rank':rank,'slot':challenge['slot']}
+                except BookingRejected as error:
+                    if spec.monitor and error.sold_out:
+                        return 'no_match',{'message':'提交时名额已被约走。'}
+                    return 'failed',{'message':str(error),'strategy':tier,'rank':rank,'slot':challenge['slot']}
                 except BookingError as error:
                     return 'failed',{'message':str(error),'strategy':tier,'rank':rank,'slot':challenge['slot']}
                 except Exception:

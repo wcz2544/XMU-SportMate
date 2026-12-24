@@ -25,6 +25,12 @@ class SlotUnavailable(BookingError):
     """Official pre-submit refresh established that the selected slot changed."""
 
 
+class BookingRejected(BookingError):
+    def __init__(self, message, *, sold_out=False):
+        super().__init__(message)
+        self.sold_out = sold_out
+
+
 class BookingOutcomeUnknown(BookingError):
     """A write may have reached the school; do not submit another candidate."""
 
@@ -212,7 +218,9 @@ class Bookings:
             journal.finish(key,'rejected')
             info = str(result.get('info',''))
             reason = next((word for word in ('验证码','名额','预约次数','限额','资格','重复','登录','时间') if word in info), '')
-            raise BookingError('学校拒绝本次预约'+('（'+reason+'相关）' if reason else '')+'，请核对后再操作。')
+            sold_out=any(phrase in info for phrase in ('名额不足','名额已满','余量不足','名额已被抢完'))
+            raise BookingRejected('学校拒绝本次预约'+('（'+reason+'相关）' if reason else '')+'，请核对后再操作。',
+                                  sold_out=sold_out)
         payload = result.get('data')
         oid = str(payload.get('order_id') or '') if isinstance(payload,dict) else ''
         journal.finish(key,'confirmed',oid or None)
